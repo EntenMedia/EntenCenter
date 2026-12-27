@@ -1,13 +1,14 @@
-# Funktions-Checkliste EntenCenter (Nativer TV-Pfad)
+# Funktions-Checkliste EntenCenter (Dual-Pfad: Smartphone/Tablet WebView + Nativer TV-Pfad)
 
-Stand: Erster kompilierbarer Build (`compile_applet` grün). Endgültig fertig ist erst, was auf einem echten Android TV / Google TV getestet wurde.
+Stand: Kompilierbarer Dual-Pfad-Build (`compile_applet` grün). Endgültig fertig ist erst, was auf echten Geräten (Smartphone/Tablet + Android TV / Google TV) getestet wurde.
 
-## Grundgerüst & Ressourcen
-- [x] Originale App-Icons & Widget-Drawables aus `EntenCenter2/app/src/main/res` übernommen
+## Dual-Pfad-Architektur (eine APK für alle Geräte)
+- [x] Smartphone & Tablet (`!isTvDevice`): Startet direkt `de.entencenter.app.PhoneTabletWebActivity` (1:1 `EntenCenter2` mit gebautem React-Frontend in `app/src/main/assets/www/`, allen 87 `JavascriptInterface`-Methoden, `SecureVaultHelper`, `LocalMediaProxyServer`, `ChromecastBridgeHelper`, `NetworkToolsHelper`, `FritzBoxSessionHelper`, `NasProtocolProbeHelper`, `GoogleTvHomeSyncWorker`, `nextlib-media3ext`/FFmpeg und allen 4 Android-Widgets)
+- [x] Android TV & Google TV (`isTvDevice`): Bleibt im reinen nativen Jetpack-Compose-Pfad (`com.example.MainActivity`), **ohne** eine WebView zu starten oder im Hintergrund zu laden
+- [x] Originale App-Icons, Widget-Layouts & Widget-Drawables aus `EntenCenter2/app/src/main/res` übernommen
 - [x] Alle 16 echten Grafiken aus `EntenCenter2/public/assets/` in `res/drawable-nodpi/` übernommen
 - [x] Originale Schriften `Inter` und `Space Grotesk` lokal gebündelt (`res/font/`)
 - [x] `applicationId = "de.entencenter.app.release"` und `debug`-Suffix `.debug`
-- [x] Keine WebView im TV-Modus geladen oder im Hintergrund aktiv
 - [x] Coil-Speicherfreigabe bei `onTrimMemory()`
 - [x] GitHub-Actions-Workflow `.github/workflows/android.yml` vorbereitet (Key-Rotation `lineage`, `--rotation-min-sdk-version 28`, ohne `--prerelease`, ohne hart kodierte Passwörter)
 
@@ -24,14 +25,16 @@ Stand: Erster kompilierbarer Build (`compile_applet` grün). Endgültig fertig i
 - [x] Profil & Einstellungen (`ProfileThemesTvScreen`)
 - [x] System-Update (`SystemUpdateTvScreen` + `AppUpdater`: `releases/latest` auf `EntenMedia/EntenCenter`, Download, `REQUEST_INSTALL_PACKAGES` + `FileProvider`)
 - [x] Enten-Assistent (`AssistantTvScreen`: Multi-Turn-Streaming-Chat über `gemini-4-hydrogen`/`gemini-3.5-flash-lite` Failover, TTS über `gemini-3.1-flash-tts-preview`, 1K/2K/4K-Bildgenerierung über `gemini-nano-banana-2.1` mit Firebase AI Logic & App Check)
+- [x] Bild-Scanner (`VisionTvScreen`: Android Photo Picker `PickVisualMedia` + Katalog-Poster + echte Gemini-Vision-Analyse über Firebase AI Logic)
 - [x] Downloads, Serienkalender, Filmstarts, Statistiken, Benachrichtigungen, Smart Home, Admin-Broadcast, NAS-Login
-- [ ] Voller Funktionsumfang aller 159 `/api/*`-Endpunkte & QR-Code-Login (aktuell Basis-Health, Katalog & Admin-Broadcast verdrahtet)
-- [ ] Bild-Scanner (`VISION`) & Foto-Diashow-Vollbildmodus
+- [ ] Voller Funktionsumfang aller 159 `/api/*`-Endpunkte, QR-Code-Login & Foto-Diashow-Vollbildmodus
 
 ## Nativer Media3/ExoPlayer
-- [x] Media3/ExoPlayer 1.8.0 mit Hardware-Dekoder bevorzugt + Software-Fallback-Schalter
-- [x] 1:1-Enten-Player-Steuerungen (`MediaPlayerTvScreen` nach `MediaPlayerModal.tsx` & `playerBottomBarMeta.ts`: Top-Bar mit Schließen `X`, Timeline mit Monospace-Zeitanzeige darunter, 3-Spalten-Transportreihe `Abschließen` | runde Kapsel `[-30s | 70dp runder Amber-Play/Pause | +30s]` | `Nächster`, separate untere Fußzeile rechts `[Ton & UT, Optionen]`, aufklappbare `TRACKS`- und `OPTIONS`-Sheets mit allen 12 Werkzeugen)
+- [x] Media3/ExoPlayer 1.8.0 mit `NextRenderersFactory` (HW-Dekoder bevorzugt + echtes Nextlib-FFmpeg-Software-Fallback)
+- [x] 1:1-Enten-Player-Steuerungen (`MediaPlayerTvScreen` nach `MediaPlayerModal.tsx` & `playerBottomBarMeta.ts`: Top-Bar mit Schließen `X`, Timeline mit Monospace-Zeitanzeige darunter, 3-Spalten-Transportreihe `Abschließen` | runde Kapsel `[-30s | 70dp runder Amber-Play/Pause | +30s]` | `Nächster`, separate untere Fußzeile rechts `[Ton & UT, Optionen]`)
+- [x] Echte Audio- & Untertitelspur-Auswahl (`TrackSelectionOverride` / Untertitel aus)
+- [x] Echter Equalizer & `LoudnessEnhancer` (`Flat`, `Stimmen-Boost`, `Nachtmodus`, `Bass-Boost`, `Kino`), Sleep-Timer-Countdown mit Auto-Pause, persistente Szenen-Lesezeichen (`SharedPreferences`), Warteschlange/`Nächster`/Shuffle/Repeat, PiP (`PictureInPictureParams`), Screenshot (`PixelCopy`), Chromecast-LAN-Suche & Cast (`ChromecastBridgeHelper`)
+- [x] NAS-Aufrufe für Handover (`/api/nas/handover`) & Watch Together (`/api/nas/watch-together/rooms`)
 - [x] Fehlerkarte mit Retry & Extern öffnen
-- [ ] Echte Backend-Logik für Audio-/Untertitelspur-Wechsel, Equalizer-DSP, Night-Mode, Kapitel/Lesezeichen, Sleep-Timer-Countdown, PiP, Chromecast, Handover, Watch Together, Screenshot & Nextlib-FFmpeg-Extension
 - [ ] CPU- und RAM-Messung auf echtem TV (Alt vs. Neu)
-- [ ] Endgültiger Test auf echtem Android TV / Google TV & Key-Rotation-Secrets (`lineage`)
+- [ ] Endgültiger Test auf echtem Smartphone/Tablet + Android TV / Google TV & Key-Rotation-Secrets (`lineage`)

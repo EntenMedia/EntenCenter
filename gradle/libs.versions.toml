@@ -44,6 +44,10 @@ media3 = "1.8.0"
 tvMaterial = "1.1.0"
 tvProvider = "1.1.0"
 workRuntime = "2.10.0"
+webkit = "1.12.1"
+androidxMedia = "1.7.1"
+nextlibMedia3 = "1.8.0-0.9.0"
+profileinstaller = "1.4.1"
 
 
 [libraries]
@@ -104,6 +108,10 @@ androidx-media3-session = { group = "androidx.media3", name = "media3-session", 
 androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
 androidx-tvprovider = { group = "androidx.tvprovider", name = "tvprovider", version.ref = "tvProvider" }
 androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "workRuntime" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
+androidx-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
+nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlibMedia3" }
+androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 
 
 [plugins]

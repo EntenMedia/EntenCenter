@@ -73,6 +73,7 @@ interface AiRepository {
 
     suspend fun synthesizeSpeechSummary(text: String): AiResult<String>
     suspend fun generatePosterImage(prompt: String, size: ImageGenSize): AiResult<Bitmap>
+    suspend fun analyzeImage(bitmap: Bitmap, prompt: String): AiResult<String>
 }
 
 /**
@@ -247,6 +248,37 @@ class FirebaseEntenAiRepository(private val context: Context) : AiRepository {
         } catch (e: Exception) {
             Log.e(TAG, "Image generation failed", e)
             AiResult.Error(e.localizedMessage ?: "Bildgenerierung fehlgeschlagen.")
+        }
+    }
+
+    override suspend fun analyzeImage(bitmap: Bitmap, prompt: String): AiResult<String> {
+        val cleanPrompt = prompt.trim().ifEmpty {
+            "Erkenne Film, Serie, Personen, Stimmung und sichtbare Details in diesem Bild und fasse alles kurz auf Deutsch zusammen."
+        }
+        val primary = createChatModel(AiTaskModel.INTERACTIVE.modelId, ThinkingLevel.LOW)
+        return try {
+            val (reply, routeLabel) = runWithFallback(primary, fallbackChatModel) { activeModel ->
+                val resp = activeModel.generateContent(
+                    content {
+                        image(bitmap)
+                        text(cleanPrompt)
+                    }
+                )
+                resp.text.orEmpty()
+            }
+            if (reply.isBlank()) {
+                AiResult.Error("Keine Bildanalyse vom Modell erhalten.")
+            } else {
+                AiResult.Success(reply, "${AiTaskModel.INTERACTIVE.label} Vision ($routeLabel)")
+            }
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Vision timed out", e)
+            AiResult.Error("Zeitüberschreitung bei der Bildanalyse. Bitte erneut versuchen.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Vision failed", e)
+            AiResult.Error(e.localizedMessage ?: "Bildanalyse fehlgeschlagen.")
         }
     }
 

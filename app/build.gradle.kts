@@ -120,6 +120,10 @@ dependencies {
   implementation(libs.androidx.tv.material)
   implementation(libs.androidx.tvprovider)
   implementation(libs.androidx.work.runtime.ktx)
+  implementation(libs.androidx.webkit)
+  implementation(libs.androidx.media)
+  implementation(libs.nextlib.media3ext)
+  implementation(libs.androidx.profileinstaller)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

@@ -130,6 +130,54 @@ class EntenPrefsStore(context: Context) {
         nativeTvPrefs.edit().putString(KEY_ACTIVE_USER, username.trim().ifEmpty { "Gast" }).apply()
     }
 
+    fun loadAllBookmarks(): Map<String, List<SceneBookmark>> {
+        val raw = nativeTvPrefs.getString(KEY_BOOKMARKS_JSON, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val result = mutableMapOf<String, List<SceneBookmark>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val mediaId = keys.next()
+                val arr = root.optJSONArray(mediaId) ?: continue
+                val list = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        add(
+                            SceneBookmark(
+                                id = o.optString("id", "bm-$i"),
+                                mediaId = mediaId,
+                                positionMs = o.optLong("pos", 0L),
+                                label = o.optString("label", "Szene"),
+                                createdAt = o.optLong("ts", 0L)
+                            )
+                        )
+                    }
+                }
+                result[mediaId] = list
+            }
+            result.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveAllBookmarks(map: Map<String, List<SceneBookmark>>) {
+        val root = org.json.JSONObject()
+        map.forEach { (mediaId, list) ->
+            val arr = org.json.JSONArray()
+            list.forEach { bm ->
+                arr.put(
+                    org.json.JSONObject()
+                        .put("id", bm.id)
+                        .put("pos", bm.positionMs)
+                        .put("label", bm.label)
+                        .put("ts", bm.createdAt)
+                )
+            }
+            root.put(mediaId, arr)
+        }
+        nativeTvPrefs.edit().putString(KEY_BOOKMARKS_JSON, root.toString()).apply()
+    }
+
     companion object {
         // Exakte Legacy-Namen aus EntenCenter2
         const val PREFS_NAME = "entencenter_prefs"
@@ -167,5 +215,6 @@ class EntenPrefsStore(context: Context) {
         private const val KEY_PLAYER_EQ = "player_eq"
         private const val KEY_PLAYER_ASPECT = "player_aspect"
         private const val KEY_PLAYER_ICONS_ONLY = "player_icons_only"
+        private const val KEY_BOOKMARKS_JSON = "player_scene_bookmarks_v1"
     }
 }

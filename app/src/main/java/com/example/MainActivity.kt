@@ -2,9 +2,11 @@ package com.example
 
 import android.app.UiModeManager
 import android.content.ComponentCallbacks2
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import de.entencenter.app.PhoneTabletWebActivity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -51,6 +53,7 @@ import com.example.ui.screens.ProfileThemesTvScreen
 import com.example.ui.screens.SmartHomeTvScreen
 import com.example.ui.screens.StatisticsTvScreen
 import com.example.ui.screens.SystemUpdateTvScreen
+import com.example.ui.screens.VisionTvScreen
 import com.example.ui.theme.EntenCenterTheme
 import com.example.ui.theme.LocalEntenPalette
 import com.example.ui.theme.parseHexColor
@@ -63,10 +66,23 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        enableEdgeToEdge()
 
         val isTvDevice = detectTvDevice()
+        if (!isTvDevice) {
+            // Smartphone & Tablet: 100% originaler EntenCenter2-WebView-Pfad (assets/www + Bridge)
+            val phoneIntent = Intent(this, PhoneTabletWebActivity::class.java).apply {
+                action = intent?.action
+                data = intent?.data
+                intent?.extras?.let { putExtras(it) }
+            }
+            startActivity(phoneIntent)
+            finish()
+            return
+        }
+
+        // Android TV & Google TV: reiner nativer Compose-Pfad ohne WebView im Hintergrund
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -118,10 +134,14 @@ private fun EntenCenterRootShell(
     }
 
     if (state.isPlayerOpen && state.activePlaybackItem != null) {
+        val active = state.activePlaybackItem!!
         MediaPlayerTvScreen(
-            mediaItem = state.activePlaybackItem!!,
+            mediaItem = active,
+            queueItems = state.mediaItems,
+            bookmarks = state.bookmarksByMediaId[active.id].orEmpty(),
             settings = state.preferences.playerSettings,
             onClose = { viewModel.closePlayer() },
+            onPlayItem = { viewModel.openPlayer(it) },
             onCycleSpeed = {
                 val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
                 val next = speeds[(speeds.indexOf(state.preferences.playerSettings.playbackSpeed) + 1) % speeds.size]
@@ -131,7 +151,14 @@ private fun EntenCenterRootShell(
                 val modes = listOf("fit", "fill", "zoom")
                 val next = modes[(modes.indexOf(state.preferences.playerSettings.aspectMode) + 1) % modes.size]
                 viewModel.updatePlayerSettings { it.copy(aspectMode = next) }
-            }
+            },
+            onUpdateEqPreset = { preset ->
+                viewModel.updatePlayerSettings { it.copy(equalizerPreset = preset) }
+            },
+            onAddBookmark = { posMs, label -> viewModel.addBookmark(active.id, posMs, label) },
+            onRemoveBookmark = { bmId -> viewModel.removeBookmark(active.id, bmId) },
+            onSendHandover = { posSec -> viewModel.sendHandover(active, posSec) },
+            onCreateWatchTogether = { viewModel.createWatchTogetherRoom(active) }
         )
         return
     }
@@ -224,7 +251,7 @@ private fun EntenCenterRootShell(
                             state = state,
                             onMarkAllRead = { viewModel.clearNotificationsRead() }
                         )
-                        EntenRoute.ASSISTANT, EntenRoute.VISION -> AssistantTvScreen(
+                        EntenRoute.ASSISTANT -> AssistantTvScreen(
                             state = state,
                             isFirebaseReady = viewModel.isFirebaseAiReady,
                             onSendMessage = { viewModel.sendChatMessage(it) },
@@ -233,6 +260,12 @@ private fun EntenCenterRootShell(
                             onSpeakText = { viewModel.askTtsForText(it) },
                             onSelectImageSize = { viewModel.setImageGenSize(it) },
                             onGenerateImage = { viewModel.requestGeneratedImage(it) }
+                        )
+                        EntenRoute.VISION -> VisionTvScreen(
+                            state = state,
+                            isFirebaseReady = viewModel.isFirebaseAiReady,
+                            onSelectBitmap = { viewModel.selectVisionBitmap(it) },
+                            onAnalyze = { viewModel.analyzeVisionImage(it) }
                         )
                         EntenRoute.SMARTHOME -> SmartHomeTvScreen()
                         EntenRoute.PROFILE -> ProfileThemesTvScreen(

@@ -116,6 +116,14 @@ data class ChatMessage(
     val timestampLabel: String = ""
 )
 
+data class SceneBookmark(
+    val id: String,
+    val mediaId: String,
+    val positionMs: Long,
+    val label: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
 data class AppUpdateInfo(
     val tagName: String,
     val releaseName: String,

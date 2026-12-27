@@ -23,6 +23,7 @@ import com.example.data.NasApiClient
 import com.example.data.NasStatus
 import com.example.data.NotificationItem
 import com.example.data.PlayerSettings
+import com.example.data.SceneBookmark
 import com.example.ui.theme.AutoThemeConfig
 import com.example.ui.theme.Design4ColorSelection
 import com.example.ui.theme.HomeDesignId
@@ -70,7 +71,12 @@ data class EntenUiState(
     val downloadedApkFile: File? = null,
     val statusBanner: String? = null,
     val adminBroadcastStatus: String? = null,
-    val isSendingBroadcast: Boolean = false
+    val isSendingBroadcast: Boolean = false,
+    val bookmarksByMediaId: Map<String, List<SceneBookmark>> = emptyMap(),
+    val visionBitmap: Bitmap? = null,
+    val isAnalyzingVision: Boolean = false,
+    val visionResult: String? = null,
+    val visionError: String? = null
 )
 
 class EntenAppViewModel(application: Application) : AndroidViewModel(application) {
@@ -88,7 +94,8 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 activeUser = prefsStore.readActiveUserLabel(),
                 isDemoMode = prefsStore.readSavedServerUrl().isBlank()
             ),
-            hasLegacyVault = prefsStore.readHasLegacyVault()
+            hasLegacyVault = prefsStore.readHasLegacyVault(),
+            bookmarksByMediaId = prefsStore.loadAllBookmarks()
         )
     )
     val uiState: StateFlow<EntenUiState> = _uiState.asStateFlow()
@@ -518,5 +525,66 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { state ->
             state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
         }
+    }
+
+    // --- Persistente Szenen-Lesezeichen ---
+    fun addBookmark(mediaId: String, positionMs: Long, label: String) {
+        val currentMap = _uiState.value.bookmarksByMediaId.toMutableMap()
+        val list = currentMap[mediaId].orEmpty().toMutableList()
+        val bm = SceneBookmark(
+            id = "bm-${System.currentTimeMillis()}",
+            mediaId = mediaId,
+            positionMs = positionMs.coerceAtLeast(0L),
+            label = label.trim().ifEmpty { "Szene" }
+        )
+        list.add(bm)
+        currentMap[mediaId] = list.sortedBy { it.positionMs }
+        prefsStore.saveAllBookmarks(currentMap)
+        _uiState.update { it.copy(bookmarksByMediaId = currentMap) }
+    }
+
+    fun removeBookmark(mediaId: String, bookmarkId: String) {
+        val currentMap = _uiState.value.bookmarksByMediaId.toMutableMap()
+        val filtered = currentMap[mediaId].orEmpty().filterNot { it.id == bookmarkId }
+        currentMap[mediaId] = filtered
+        prefsStore.saveAllBookmarks(currentMap)
+        _uiState.update { it.copy(bookmarksByMediaId = currentMap) }
+    }
+
+    // --- Bild-Scanner (Gemini Vision via Firebase AI Logic) ---
+    fun selectVisionBitmap(bitmap: Bitmap) {
+        _uiState.update { it.copy(visionBitmap = bitmap, visionResult = null, visionError = null) }
+    }
+
+    fun analyzeVisionImage(prompt: String) {
+        val bmp = _uiState.value.visionBitmap ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAnalyzingVision = true, visionResult = null, visionError = null) }
+            when (val res = aiRepository.analyzeImage(bmp, prompt)) {
+                is AiResult.Success -> _uiState.update {
+                    it.copy(isAnalyzingVision = false, visionResult = res.data)
+                }
+                is AiResult.Error -> _uiState.update {
+                    it.copy(isAnalyzingVision = false, visionError = res.message)
+                }
+            }
+        }
+    }
+
+    // --- Echte NAS-Aktionen für Handover & Watch Together ---
+    suspend fun sendHandover(item: EntenMediaItem, positionSec: Long): String {
+        val url = _uiState.value.nasStatus.serverUrl
+        return nasClient.sendHandover(url, item.id, item.title, positionSec).fold(
+            onSuccess = { it },
+            onFailure = { "Handover fehlgeschlagen: ${it.localizedMessage ?: "NAS nicht erreichbar."}" }
+        )
+    }
+
+    suspend fun createWatchTogetherRoom(item: EntenMediaItem): String {
+        val url = _uiState.value.nasStatus.serverUrl
+        return nasClient.createWatchTogetherRoom(url, item.id, item.title).fold(
+            onSuccess = { it },
+            onFailure = { "Watch Together fehlgeschlagen: ${it.localizedMessage ?: "NAS nicht erreichbar."}" }
+        )
     }
 }

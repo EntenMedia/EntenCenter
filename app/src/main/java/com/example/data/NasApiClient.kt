@@ -128,6 +128,67 @@ class NasApiClient {
         }
     }
 
+    /**
+     * Sendet eine Weiterführen-Anfrage (Handover) an den konfigurierten Heim-NAS-Server.
+     */
+    suspend fun sendHandover(
+        baseUrl: String,
+        mediaId: String,
+        title: String,
+        positionSec: Long
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val clean = normalizeBaseUrl(baseUrl)
+        if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Kein NAS-Server verbunden."))
+        try {
+            val payload = JSONObject()
+                .put("mediaId", mediaId)
+                .put("title", title)
+                .put("positionSec", positionSec)
+                .put("source", "android-tv-native")
+            val req = Request.Builder()
+                .url("$clean/api/nas/handover")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
+                Result.success("Wiedergabe-Übergabe für '$title' (${positionSec}s) an NAS gesendet.")
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Erstellt einen Watch-Together-Raum über den bestehenden Heim-NAS-Server.
+     */
+    suspend fun createWatchTogetherRoom(
+        baseUrl: String,
+        mediaId: String,
+        title: String
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val clean = normalizeBaseUrl(baseUrl)
+        if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Kein NAS-Server verbunden."))
+        try {
+            val payload = JSONObject()
+                .put("mediaId", mediaId)
+                .put("title", title)
+                .put("hostDevice", "android-tv-native")
+            val req = Request.Builder()
+                .url("$clean/api/nas/watch-together/rooms")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val body = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
+                val code = runCatching { JSONObject(body).optString("code", JSONObject(body).optString("roomId", "")) }
+                    .getOrDefault("")
+                Result.success(if (code.isNotBlank()) "Raum aktiv: $code" else "Watch-Together-Raum auf NAS erstellt.")
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun normalizeBaseUrl(raw: String): String =
         raw.trim().trimEnd('/').let {
             if (it.isEmpty()) ""
