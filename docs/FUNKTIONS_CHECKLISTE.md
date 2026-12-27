@@ -33,7 +33,8 @@ Stand: Kompilierbarer Dual-Pfad-Build (`compile_applet` grün). Endgültig ferti
 - [x] Media3/ExoPlayer 1.8.0 mit `NextRenderersFactory` (HW-Dekoder bevorzugt + echtes Nextlib-FFmpeg-Software-Fallback)
 - [x] 1:1-Enten-Player-Steuerungen (`MediaPlayerTvScreen` nach `MediaPlayerModal.tsx` & `playerBottomBarMeta.ts`: Top-Bar mit Schließen `X`, Timeline mit Monospace-Zeitanzeige darunter, 3-Spalten-Transportreihe `Abschließen` | runde Kapsel `[-30s | 70dp runder Amber-Play/Pause | +30s]` | `Nächster`, separate untere Fußzeile rechts `[Ton & UT, Optionen]`)
 - [x] Echte Audio- & Untertitelspur-Auswahl (`TrackSelectionOverride` / Untertitel aus)
-- [x] Echter Equalizer & `LoudnessEnhancer` (`Flat`, `Stimmen-Boost`, `Nachtmodus`, `Bass-Boost`, `Kino`), Sleep-Timer-Countdown mit Auto-Pause, persistente Szenen-Lesezeichen (`SharedPreferences`), Warteschlange/`Nächster`/Shuffle/Repeat, PiP (`PictureInPictureParams`), Screenshot (`PixelCopy`), Chromecast-LAN-Suche & Cast (`ChromecastBridgeHelper`)
+- [x] Echter Equalizer & `LoudnessEnhancer` (`Flat`, `Stimmen-Boost`, `Nachtmodus`, `Bass-Boost`, `Kino`), Sleep-Timer-Countdown mit Auto-Pause (nur aktiv wenn Timer läuft), persistente Szenen-Lesezeichen (`SharedPreferences`), Warteschlange/`Nächster`/Shuffle/Repeat, PiP (`PictureInPictureParams`), Screenshot (`PixelCopy`) — Chromecast im TV-Modus entfernt (auf Handy/Tablet unverändert enthalten)
+- [x] Optimierte Intervalle: TV-Uhr `HH:mm` alle `60 s`, TV- & WebView-Player-Fortschritt `1000 ms`, NAS-Status-Polling `30 s`, Presence `60 s`, optionaler Schalter `Hero-Slider Autoplay` im Handy/Tablet-Profil (Energiesparmodus)
 - [x] NAS-Aufrufe für Handover (`/api/nas/handover`) & Watch Together (`/api/nas/watch-together/rooms`)
 - [x] Fehlerkarte mit Retry & Extern öffnen
 - [ ] CPU- und RAM-Messung auf echtem TV (Alt vs. Neu)

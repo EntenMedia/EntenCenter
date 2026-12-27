@@ -46,7 +46,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CameraAlt
-import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -118,16 +117,16 @@ import com.example.ui.components.EntenSecondaryButton
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.TvFocusCard
 import com.example.ui.theme.LocalEntenPalette
-import de.entencenter.app.ChromecastBridgeHelper
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
 private enum class ActivePlayerSheet { NONE, TRACKS, OPTIONS }
-private enum class OptionsSubView { MENU, EQUALIZER, SLEEP_TIMER, BOOKMARKS, QUEUE, CAST }
+private enum class OptionsSubView { MENU, EQUALIZER, SLEEP_TIMER, BOOKMARKS, QUEUE }
 
 private data class PlayerOptionTool(
     val id: String,
@@ -135,8 +134,6 @@ private data class PlayerOptionTool(
     val description: String,
     val icon: ImageVector
 )
-
-private data class CastDeviceRow(val id: String, val name: String, val ip: String, val port: Int)
 
 /**
  * 1:1 Nachbau der Enten-Player-Steuerungen aus EntenCenter2 (MediaPlayerModal.tsx)
@@ -147,7 +144,7 @@ private data class CastDeviceRow(val id: String, val name: String, val ip: Strin
  * - Echter Sleep-Timer-Countdown mit Auto-Pause
  * - Persistente Szenen-Lesezeichen / Kapitel-Sprung
  * - Echte Warteschlange & Nächster-Titel-Wiedergabe
- * - Echtes PiP, Screenshot (PixelCopy) & LAN-Chromecast (ChromecastBridgeHelper)
+ * - Echtes PiP & Screenshot (PixelCopy)
  * - Echte NAS-Aufrufe für Handover & Watch Together
  */
 @OptIn(UnstableApi::class)
@@ -233,7 +230,7 @@ fun MediaPlayerTvScreen(
             for (b in 0 until bands) {
                 val frac = if (bands > 1) b.toFloat() / (bands - 1) else 0.5f
                 val level = when (preset) {
-                    "Stimmen-Boost" -> if (frac in 0.3f..0.75f) (maxLv * 0.55f).toInt() else -(minLv.let { -it } * 0.15f).toInt()
+                    "Stimmen-Boost" -> if (frac in 0.3f..0.75f) (maxLv * 0.55f).toInt() else (minLv * 0.15f).toInt()
                     "Nachtmodus" -> if (frac < 0.25f) -(maxLv * 0.35f).toInt() else if (frac in 0.35f..0.7f) (maxLv * 0.45f).toInt() else 0
                     "Bass-Boost" -> if (frac < 0.3f) (maxLv * 0.65f).toInt() else 0
                     "Kino" -> if (frac < 0.25f || frac > 0.75f) (maxLv * 0.5f).toInt() else (maxLv * 0.15f).toInt()
@@ -259,17 +256,12 @@ fun MediaPlayerTvScreen(
         }
     }
 
-    // Chromecast Bridge (echtes LAN-Discovery & Cast aus EntenCenter2)
-    val castHelper = remember { ChromecastBridgeHelper(context.applicationContext) }
-    var castDevices by remember { mutableStateOf<List<CastDeviceRow>>(emptyList()) }
-    var isScanningCast by remember { mutableStateOf(false) }
-
     var isPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playerError by remember { mutableStateOf<String?>(null) }
-    var retryToken by remember { mutableIntStateOf(0) }
-    var sliderDrag by remember { mutableFloatStateOf(-1f) }
+    var retryToken by remember(mediaItem.id) { mutableIntStateOf(0) }
+    var sliderDrag by remember(mediaItem.id) { mutableFloatStateOf(-1f) }
     var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var shuffleOn by remember { mutableStateOf(false) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
@@ -278,6 +270,21 @@ fun MediaPlayerTvScreen(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -298,7 +305,6 @@ fun MediaPlayerTvScreen(
             runCatching { loudnessEnhancer?.release() }
             audioEqualizer = null
             loudnessEnhancer = null
-            runCatching { castHelper.destroy() }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -313,11 +319,14 @@ fun MediaPlayerTvScreen(
             exoPlayer.play()
         }
     }
-    LaunchedEffect(exoPlayer) {
-        while (true) {
-            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-            durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            delay(500L)
+    // Nur während aktiver Wiedergabe pollen (keine unnötigen Recompositions in Pause/Vorschau)
+    LaunchedEffect(exoPlayer, isPlaying, mediaItem.streamUrl) {
+        if (isPlaying && !mediaItem.streamUrl.isNullOrBlank()) {
+            while (true) {
+                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                delay(1_000L)
+            }
         }
     }
     // Echter Sleep-Timer-Countdown
@@ -360,13 +369,23 @@ fun MediaPlayerTvScreen(
             bmp,
             { result ->
                 if (result == PixelCopy.SUCCESS) {
-                    val dir = File(context.cacheDir, "screenshots").apply { mkdirs() }
-                    val out = File(dir, "enten_${System.currentTimeMillis()}.png")
-                    val saved = runCatching {
-                        FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
-                    }.isSuccess
-                    toolNotice = if (saved) "Screenshot gespeichert: ${out.name}" else "Speichern fehlgeschlagen."
+                    scope.launch {
+                        val savedName = withContext(Dispatchers.IO) {
+                            try {
+                                val dir = File(context.cacheDir, "screenshots").apply { mkdirs() }
+                                val out = File(dir, "enten_${System.currentTimeMillis()}.png")
+                                FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 95, it) }
+                                out.name
+                            } catch (_: Exception) {
+                                null
+                            } finally {
+                                bmp.recycle()
+                            }
+                        }
+                        toolNotice = if (savedName != null) "Screenshot gespeichert: $savedName" else "Speichern fehlgeschlagen."
+                    }
                 } else {
+                    bmp.recycle()
                     toolNotice = "Screenshot fehlgeschlagen (PixelCopy-Code $result)."
                 }
             },
@@ -390,41 +409,6 @@ fun MediaPlayerTvScreen(
         }
     }
 
-    fun scanCastDevices() {
-        isScanningCast = true
-        toolNotice = "Suche Chromecast-Geräte im Heimnetz…"
-        scope.launch {
-            runCatching { castHelper.startDiscovery() }
-            delay(2500L)
-            val parsed = runCatching {
-                val obj = JSONObject(castHelper.getDiscoveryResultJson())
-                val arr = obj.optJSONArray("devices")
-                buildList {
-                    if (arr != null) {
-                        for (i in 0 until arr.length()) {
-                            val d = arr.optJSONObject(i) ?: continue
-                            add(
-                                CastDeviceRow(
-                                    id = d.optString("id", "cast-$i"),
-                                    name = d.optString("name", "Chromecast"),
-                                    ip = d.optString("host", d.optString("ip", "")),
-                                    port = d.optInt("port", 8009)
-                                )
-                            )
-                        }
-                    }
-                }
-            }.getOrDefault(emptyList())
-            castDevices = parsed
-            isScanningCast = false
-            toolNotice = if (parsed.isEmpty()) {
-                "Keine Chromecast-Geräte im lokalen Netzwerk gefunden."
-            } else {
-                "${parsed.size} Chromecast-Gerät(e) gefunden."
-            }
-        }
-    }
-
     val optionTools = remember(sleepRemainingSec, bookmarks.size, queueItems.size, settings.equalizerPreset) {
         listOf(
             PlayerOptionTool("equalizer", "Stimmen & Equalizer", "Aktiv: ${settings.equalizerPreset}", Icons.Rounded.GraphicEq),
@@ -443,7 +427,6 @@ fun MediaPlayerTvScreen(
             PlayerOptionTool("shuffle", "Shuffle", "Zufallswiedergabe", Icons.Rounded.Shuffle),
             PlayerOptionTool("repeat", "Wiederholen", "Aus / Ein / Alle", Icons.Rounded.Repeat),
             PlayerOptionTool("screenshot", "Screenshot", "Einzelbild sichern", Icons.Rounded.CameraAlt),
-            PlayerOptionTool("cast", "Chromecast", "Im LAN suchen & senden", Icons.Rounded.Cast),
         )
     }
 
@@ -632,7 +615,6 @@ fun MediaPlayerTvScreen(
                                 optionsSubView == OptionsSubView.SLEEP_TIMER -> "Sleep-Timer"
                                 optionsSubView == OptionsSubView.BOOKMARKS -> "Kapitel & Szenen-Lesezeichen"
                                 optionsSubView == OptionsSubView.QUEUE -> "Warteschlange"
-                                optionsSubView == OptionsSubView.CAST -> "Chromecast im Heimnetz"
                                 else -> "Optionen & Werkzeuge"
                             },
                             style = MaterialTheme.typography.titleLarge,
@@ -736,10 +718,6 @@ fun MediaPlayerTvScreen(
                                                 "queue" -> optionsSubView = OptionsSubView.QUEUE
                                                 "pip" -> enterPip()
                                                 "screenshot" -> captureScreenshot()
-                                                "cast" -> {
-                                                    optionsSubView = OptionsSubView.CAST
-                                                    scanCastDevices()
-                                                }
                                                 "handover" -> {
                                                     val posSec = exoPlayer.currentPosition.coerceAtLeast(0L) / 1000L
                                                     scope.launch { toolNotice = onSendHandover(posSec) }
@@ -893,50 +871,6 @@ fun MediaPlayerTvScreen(
                                         Text("${q.title} · ${q.genre} (${q.year})", color = palette.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
-                            }
-                        }
-
-                        OptionsSubView.CAST -> {
-                            if (isScanningCast) {
-                                Text("Suche Geräte im LAN…", color = palette.accent300)
-                            } else if (castDevices.isEmpty()) {
-                                Text("Keine Chromecast-Geräte gefunden.", color = palette.textMuted)
-                            } else {
-                                LazyColumn(modifier = Modifier.height(160.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(castDevices, key = { it.id }) { dev ->
-                                        TvFocusCard(
-                                            onClick = {
-                                                val stream = mediaItem.streamUrl
-                                                if (stream.isNullOrBlank()) {
-                                                    toolNotice = "Kein aktiver Stream zum Senden an ${dev.name}."
-                                                } else {
-                                                    val req = JSONObject()
-                                                        .put("host", dev.ip)
-                                                        .put("port", dev.port)
-                                                        .put("name", dev.name)
-                                                        .put("streamUrl", stream)
-                                                        .put("title", mediaItem.title)
-                                                        .put("startPositionSec", exoPlayer.currentPosition / 1000L)
-                                                        .toString()
-                                                    scope.launch {
-                                                        val resp = runCatching { castHelper.connectAndCastMedia(req) }
-                                                            .getOrElse { it.localizedMessage ?: "Cast-Fehler" }
-                                                        toolNotice = "Cast an ${dev.name}: $resp"
-                                                    }
-                                                }
-                                            },
-                                            testTag = "cast_device_${dev.id}",
-                                            containerColor = palette.surfaceElevated,
-                                            contentPadding = PaddingValues(10.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text("${dev.name} (${dev.ip})", color = palette.textPrimary)
-                                        }
-                                    }
-                                }
-                            }
-                            EntenSecondaryButton(onClick = { scanCastDevices() }, testTag = "cast_rescan_button") {
-                                Text("Erneut suchen")
                             }
                         }
                     }

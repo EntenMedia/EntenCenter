@@ -2071,17 +2071,17 @@ class PhoneTabletWebActivity : ComponentActivity() {
                 }
                 dispatchNativePlayerState(includeTracks = false)
                 val nextDelayMs = when {
-                    p.playbackState == Player.STATE_BUFFERING -> 450L
+                    p.playbackState == Player.STATE_BUFFERING -> 1000L
                     isTvDevice && !nativeHudVisible -> 3000L
-                    isTvDevice -> 850L
+                    isTvDevice -> 1000L
                     !nativeHudVisible -> 1500L
-                    else -> 550L
+                    else -> 1000L
                 }
                 mainHandler.postDelayed(this, nextDelayMs)
             }
         }
         nativeProgressRunnable = task
-        mainHandler.postDelayed(task, if (isTvDevice) 750L else 500L)
+        mainHandler.postDelayed(task, 1000L)
     }
 
     private fun stopNativeProgressLoop() {

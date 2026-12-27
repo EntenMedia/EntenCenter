@@ -63,14 +63,18 @@ fun EntenTopHeader(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
+    val clockFormatter = remember { SimpleDateFormat("HH:mm", Locale.GERMANY) }
+    val reusableDate = remember { Date() }
     var clockText by remember {
-        mutableStateOf(SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date()))
+        reusableDate.time = System.currentTimeMillis()
+        mutableStateOf(clockFormatter.format(reusableDate))
     }
-    LaunchedEffect(pauseClock) {
-        if (!pauseClock) {
+    LaunchedEffect(pauseClock, showCompact) {
+        if (!pauseClock && !showCompact) {
             while (true) {
-                clockText = SimpleDateFormat("HH:mm:ss", Locale.GERMANY).format(Date())
-                delay(1_000L)
+                reusableDate.time = System.currentTimeMillis()
+                clockText = clockFormatter.format(reusableDate)
+                delay(60_000L)
             }
         }
     }

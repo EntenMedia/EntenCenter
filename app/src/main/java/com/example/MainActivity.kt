@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // Bild-Cache bei Speicherknappheit sofort freigeben (TV-RAM-Anforderung)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             Coil.imageLoader(this).memoryCache?.clear()
         }
     }

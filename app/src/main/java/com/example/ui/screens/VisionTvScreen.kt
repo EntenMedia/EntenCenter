@@ -42,7 +42,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +77,7 @@ fun VisionTvScreen(
 ) {
     val palette = LocalEntenPalette.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var promptText by remember {
         mutableStateOf("Erkenne Titel, Genre, Stimmung und wichtige Details in diesem Bild.")
     }
@@ -149,9 +154,14 @@ fun VisionTvScreen(
             items(state.mediaItems.take(8), key = { it.id }) { item ->
                 TvFocusCard(
                     onClick = {
-                        runCatching {
-                            val bmp = BitmapFactory.decodeResource(context.resources, item.posterRes)
-                            if (bmp != null) onSelectBitmap(scaleBitmapForVision(bmp, 1024))
+                        scope.launch {
+                            val bmp = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    val raw = BitmapFactory.decodeResource(context.resources, item.posterRes)
+                                    raw?.let { scaleBitmapForVision(it, 1024) }
+                                }.getOrNull()
+                            }
+                            if (bmp != null) onSelectBitmap(bmp)
                         }
                     },
                     testTag = "vision_sample_${item.id}",
@@ -315,5 +325,7 @@ private fun scaleBitmapForVision(src: Bitmap, maxDim: Int): Bitmap {
     val ratio = maxDim.toFloat() / maxOf(w, h).toFloat()
     val nw = (w * ratio).toInt().coerceAtLeast(1)
     val nh = (h * ratio).toInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(src, nw, nh, true)
+    val scaled = Bitmap.createScaledBitmap(src, nw, nh, true)
+    if (scaled !== src) src.recycle()
+    return scaled
 }
