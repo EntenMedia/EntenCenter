@@ -29,12 +29,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.data.EntenRoute
 import com.example.data.configureAppCheck
 import com.example.ui.components.EntenSidebar
@@ -59,15 +63,18 @@ import com.example.ui.theme.LocalEntenPalette
 import com.example.ui.theme.parseHexColor
 import com.example.ui.theme.resolveEffectiveTheme
 import com.example.vm.EntenAppViewModel
+import com.example.vm.EntenUiState
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: EntenAppViewModel by viewModels()
+    private var isTvDeviceCached: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val isTvDevice = detectTvDevice()
+        isTvDeviceCached = isTvDevice
         if (!isTvDevice) {
             // Smartphone & Tablet: 100% originaler EntenCenter2-WebView-Pfad (assets/www + Bridge)
             val phoneIntent = Intent(this, PhoneTabletWebActivity::class.java).apply {
@@ -80,24 +87,54 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        // TV-spezifischer, RAM-sparender Bild-Cache (RGB_565 halbiert Bitmap-RAM, 48 MB Disk-Cache)
+        val appCtx = applicationContext
+        Coil.setImageLoader {
+            ImageLoader.Builder(appCtx)
+                .memoryCache {
+                    MemoryCache.Builder(appCtx)
+                        .maxSizePercent(0.15)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(appCtx.cacheDir.resolve("enten_tv_img_cache"))
+                        .maxSizeBytes(48L * 1024L * 1024L)
+                        .build()
+                }
+                .allowRgb565(true)
+                .crossfade(false)
+                .respectCacheHeaders(false)
+                .build()
+        }
+
         // Android TV & Google TV: reiner nativer Compose-Pfad ohne WebView im Hintergrund
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
-            val effectiveTheme = resolveEffectiveTheme(
-                selectedPreset = state.preferences.themePreset,
-                autoConfig = state.preferences.autoTheme
-            )
+            val effectiveTheme = remember(state.preferences.themePreset, state.preferences.autoTheme) {
+                resolveEffectiveTheme(
+                    selectedPreset = state.preferences.themePreset,
+                    autoConfig = state.preferences.autoTheme
+                )
+            }
+            val d5Accent = remember(state.preferences.design5AccentHex) {
+                parseHexColor(state.preferences.design5AccentHex, Color(0xFF93C5FD))
+            }
+            val d5Base = remember(state.preferences.design5BaseHex) {
+                parseHexColor(state.preferences.design5BaseHex, Color(0xFF0A0D18))
+            }
 
             EntenCenterTheme(
                 presetId = effectiveTheme,
                 design4Colors = state.preferences.design4Colors,
-                design5Accent = parseHexColor(state.preferences.design5AccentHex, Color(0xFF93C5FD)),
-                design5Base = parseHexColor(state.preferences.design5BaseHex, Color(0xFF0A0D18))
+                design5Accent = d5Accent,
+                design5Base = d5Base
             ) {
                 EntenCenterRootShell(
+                    state = state,
                     viewModel = viewModel,
                     isTvDevice = isTvDevice
                 )
@@ -105,10 +142,21 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (isTvDeviceCached) {
+            viewModel.refreshWatchStateOnResume()
+        }
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        // Bild-Cache bei Speicherknappheit sofort freigeben (TV-RAM-Anforderung)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        // Bild-Cache bei Speicherknappheit oder Hintergrund sofort freigeben (TV-RAM-Anforderung)
+        if (isTvDeviceCached && (
+                level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+                    level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                )
+        ) {
             Coil.imageLoader(this).memoryCache?.clear()
         }
     }
@@ -123,10 +171,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun EntenCenterRootShell(
+    state: EntenUiState,
     viewModel: EntenAppViewModel,
     isTvDevice: Boolean
 ) {
-    val state by viewModel.uiState.collectAsStateWithLifecycle()
     val palette = LocalEntenPalette.current
 
     BackHandler(enabled = state.isPlayerOpen || state.selectedMediaForDetail != null || state.currentRoute != EntenRoute.HOME) {
@@ -158,7 +206,8 @@ private fun EntenCenterRootShell(
             onAddBookmark = { posMs, label -> viewModel.addBookmark(active.id, posMs, label) },
             onRemoveBookmark = { bmId -> viewModel.removeBookmark(active.id, bmId) },
             onSendHandover = { posSec -> viewModel.sendHandover(active, posSec) },
-            onCreateWatchTogether = { viewModel.createWatchTogetherRoom(active) }
+            onCreateWatchTogether = { viewModel.createWatchTogetherRoom(active) },
+            onReportProgress = { posMs, durMs, done -> viewModel.reportPlaybackProgress(active, posMs, durMs, done) }
         )
         return
     }

@@ -163,6 +163,7 @@ fun MediaPlayerTvScreen(
     onRemoveBookmark: (bookmarkId: String) -> Unit,
     onSendHandover: suspend (positionSec: Long) -> String,
     onCreateWatchTogether: suspend () -> String,
+    onReportProgress: (positionMs: Long, durationMs: Long, completed: Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
@@ -265,18 +266,36 @@ fun MediaPlayerTvScreen(
     var repeatMode by remember { mutableIntStateOf(Player.REPEAT_MODE_OFF) }
     var shuffleOn by remember { mutableStateOf(false) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
+    var didResumeProgress by remember(mediaItem.id) { mutableStateOf(false) }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                positionMs = cur
+                durationMs = dur
+                if (!playing && !mediaItem.streamUrl.isNullOrBlank() && cur > 0L) {
+                    onReportProgress(cur, dur, false)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                positionMs = cur
+                durationMs = dur
+                if (playbackState == Player.STATE_READY && !didResumeProgress && dur > 0L) {
+                    didResumeProgress = true
+                    if (mediaItem.progressFraction in 0.01f..0.94f && cur < 5_000L) {
+                        val resumeMs = (dur * mediaItem.progressFraction).toLong()
+                        exoPlayer.seekTo(resumeMs)
+                        positionMs = resumeMs
+                    }
+                } else if (playbackState == Player.STATE_ENDED && !mediaItem.streamUrl.isNullOrBlank()) {
+                    onReportProgress(dur, dur, true)
+                }
             }
 
             override fun onPositionDiscontinuity(
@@ -301,6 +320,12 @@ fun MediaPlayerTvScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            // Letzten Stand beim Schließen/Titelwechsel sofort sichern & an NAS senden
+            val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val finalDur = exoPlayer.duration.coerceAtLeast(0L)
+            if (!mediaItem.streamUrl.isNullOrBlank() && finalPos > 0L) {
+                onReportProgress(finalPos, finalDur, finalDur > 0L && finalPos >= (finalDur * 0.95).toLong())
+            }
             runCatching { audioEqualizer?.release() }
             runCatching { loudnessEnhancer?.release() }
             audioEqualizer = null
@@ -319,12 +344,19 @@ fun MediaPlayerTvScreen(
             exoPlayer.play()
         }
     }
-    // Nur während aktiver Wiedergabe pollen (keine unnötigen Recompositions in Pause/Vorschau)
+    // Nur während aktiver Wiedergabe pollen (1s UI-Takt, alle 15s NAS-Sync)
     LaunchedEffect(exoPlayer, isPlaying, mediaItem.streamUrl) {
         if (isPlaying && !mediaItem.streamUrl.isNullOrBlank()) {
+            var tick = 0
             while (true) {
-                positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                val cur = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                positionMs = cur
+                durationMs = dur
+                tick++
+                if (tick % 15 == 0 && cur > 0L) {
+                    onReportProgress(cur, dur, dur > 0L && cur >= (dur * 0.95).toLong())
+                }
                 delay(1_000L)
             }
         }
@@ -905,8 +937,13 @@ fun MediaPlayerTvScreen(
                     onValueChange = { sliderDrag = it },
                     onValueChangeFinished = {
                         if (sliderDrag >= 0f) {
-                            exoPlayer.seekTo(sliderDrag.toLong())
+                            val targetMs = sliderDrag.toLong()
+                            exoPlayer.seekTo(targetMs)
+                            positionMs = targetMs
                             sliderDrag = -1f
+                            if (!mediaItem.streamUrl.isNullOrBlank()) {
+                                onReportProgress(targetMs, durationMs, durationMs > 0L && targetMs >= (durationMs * 0.95).toLong())
+                            }
                         }
                     },
                     valueRange = 0f..safeDur,
@@ -953,7 +990,8 @@ fun MediaPlayerTvScreen(
                         testTag = "player_complete_button",
                         onClick = {
                             if (durationMs > 0L) exoPlayer.seekTo(durationMs)
-                            toolNotice = "Titel als abgeschlossen markiert."
+                            onReportProgress(durationMs, durationMs, true)
+                            toolNotice = "Titel als abgeschlossen markiert & synchronisiert."
                         }
                     )
                 }

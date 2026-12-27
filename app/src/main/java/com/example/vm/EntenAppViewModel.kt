@@ -28,6 +28,9 @@ import com.example.ui.theme.AutoThemeConfig
 import com.example.ui.theme.Design4ColorSelection
 import com.example.ui.theme.HomeDesignId
 import com.example.ui.theme.ThemePresetId
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,7 +106,24 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
     val isFirebaseAiReady: Boolean
         get() = aiRepository.isFirebaseConfigured
 
+    private var watchProgressMap: Map<String, com.example.data.WatchProgressEntry> =
+        prefsStore.loadWatchProgress()
+
+    private fun applyProgressToList(items: List<EntenMediaItem>): List<EntenMediaItem> {
+        if (watchProgressMap.isEmpty()) return items
+        return items.map { item ->
+            val local = watchProgressMap[item.id]
+            if (local != null && local.positionFraction > 0f) {
+                item.copy(progressFraction = local.positionFraction.coerceIn(0f, 1f))
+            } else item
+        }
+    }
+
     init {
+        val initial = applyProgressToList(_uiState.value.mediaItems)
+        if (initial !== _uiState.value.mediaItems) {
+            _uiState.update { it.copy(mediaItems = initial) }
+        }
         val savedUrl = prefsStore.readSavedServerUrl()
         if (savedUrl.isNotBlank()) {
             connectAndSyncNas(savedUrl)
@@ -252,10 +272,13 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
-            val health = nasClient.pingHealth(cleanUrl)
+            val (health, catalog) = coroutineScope {
+                val healthDeferred = async { nasClient.pingHealth(cleanUrl) }
+                val catalogDeferred = async { nasClient.fetchCatalog(cleanUrl) }
+                healthDeferred.await() to catalogDeferred.await().getOrNull()
+            }
             health.fold(
                 onSuccess = { ms ->
-                    val catalog = nasClient.fetchCatalog(cleanUrl).getOrNull()
                     _uiState.update { state ->
                         state.copy(
                             nasStatus = state.nasStatus.copy(
@@ -265,7 +288,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                                 lastError = null,
                                 isDemoMode = catalog.isNullOrEmpty()
                             ),
-                            mediaItems = if (!catalog.isNullOrEmpty()) catalog else state.mediaItems,
+                            mediaItems = if (!catalog.isNullOrEmpty()) applyProgressToList(catalog) else state.mediaItems,
                             statusBanner = if (!catalog.isNullOrEmpty()) {
                                 "NAS verbunden (${catalog.size} Einträge geladen)."
                             } else {
@@ -586,5 +609,80 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
             onSuccess = { it },
             onFailure = { "Watch Together fehlgeschlagen: ${it.localizedMessage ?: "NAS nicht erreichbar."}" }
         )
+    }
+
+    // --- Schneller Fortschritts-Sync (TV <-> NAS <-> Smartphone/Tablet) ---
+    fun reportPlaybackProgress(
+        item: EntenMediaItem,
+        positionMs: Long,
+        durationMs: Long,
+        completed: Boolean
+    ) {
+        val safePosMs = positionMs.coerceAtLeast(0L)
+        val safeDurMs = durationMs.coerceAtLeast(0L)
+        val nowMs = System.currentTimeMillis()
+        val frac = when {
+            completed -> 1f
+            safeDurMs > 0L -> (safePosMs.toFloat() / safeDurMs.toFloat()).coerceIn(0f, 1f)
+            else -> item.progressFraction
+        }
+        val isDone = completed || frac >= 0.95f
+        val entry = com.example.data.WatchProgressEntry(
+            positionFraction = if (isDone) 1f else frac,
+            positionMs = safePosMs,
+            updatedAtMs = nowMs,
+            completed = isDone
+        )
+        val snapshot = watchProgressMap + (item.id to entry)
+        watchProgressMap = snapshot
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsStore.saveWatchProgress(snapshot)
+        }
+
+        // Sofortige Aktualisierung auf der Startseite ("Weiterschauen" / Fortschrittsbalken)
+        _uiState.update { state ->
+            val updated = state.mediaItems.map { m ->
+                if (m.id == item.id) m.copy(progressFraction = entry.positionFraction) else m
+            }
+            val updatedActive = if (state.activePlaybackItem?.id == item.id) {
+                state.activePlaybackItem.copy(progressFraction = entry.positionFraction)
+            } else state.activePlaybackItem
+            state.copy(mediaItems = updated, activePlaybackItem = updatedActive)
+        }
+
+        // Sofortiges Push an EntenCenter2-NAS (/api/nas/watch-state -> WebSocket-Push an Handy/Tablet)
+        val serverUrl = _uiState.value.nasStatus.serverUrl
+        if (serverUrl.isNotBlank()) {
+            viewModelScope.launch {
+                val watchedSeconds = safePosMs / 1000L
+                val watchedMinutes = (watchedSeconds / 60L).toInt()
+                nasClient.syncWatchState(
+                    baseUrl = serverUrl,
+                    authToken = "",
+                    mediaId = item.id,
+                    watchedMinutes = watchedMinutes,
+                    watchedSeconds = watchedSeconds,
+                    positionUpdatedAtMs = nowMs,
+                    completed = isDone
+                )
+            }
+        }
+    }
+
+    fun refreshWatchStateOnResume() {
+        val serverUrl = _uiState.value.nasStatus.serverUrl
+        if (serverUrl.isBlank()) return
+        viewModelScope.launch {
+            val catalog = nasClient.fetchCatalog(serverUrl).getOrNull() ?: return@launch
+            if (catalog.isEmpty()) return@launch
+            // Server-Fortschritt übernehmen, sofern vorhanden (Cross-Device-Sync Handy -> TV)
+            val merged = catalog.map { srv ->
+                val local = watchProgressMap[srv.id]
+                if (srv.progressFraction > 0f) srv
+                else if (local != null) srv.copy(progressFraction = local.positionFraction)
+                else srv
+            }
+            _uiState.update { it.copy(mediaItems = merged) }
+        }
     }
 }

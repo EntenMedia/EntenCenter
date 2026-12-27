@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -29,7 +27,8 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.theme.LocalEntenPalette
 
 /**
- * Ressourcenschonende D-Pad-Fokus-Karte ohne teure Weichzeichner oder Dauer-Animationen.
+ * Ressourcenschonende D-Pad-Fokus-Karte ohne doppelte Fokus-Knoten,
+ * ohne unnötige offscreen-Clip-Layer und ohne Dauer-Animationen.
  */
 @Composable
 fun TvFocusCard(
@@ -47,16 +46,17 @@ fun TvFocusCard(
     val bg = containerColor ?: if (isFocused) palette.surfaceElevated else palette.surface
     val borderColor = if (isFocused) palette.focusRing else palette.border
     val borderWidth = if (isFocused) 2.5.dp else borderWidthUnfocused
+    val borderStroke = remember(borderWidth, borderColor) {
+        if (borderWidth > 0.dp) BorderStroke(borderWidth, borderColor) else null
+    }
 
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .testTag(testTag)
-            .clip(shape)
-            .background(bg)
-            .border(BorderStroke(borderWidth, borderColor), shape)
+            .background(bg, shape)
+            .then(if (borderStroke != null) Modifier.border(borderStroke, shape) else Modifier)
             .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .clickable(onClick = onClick)
             .padding(contentPadding),
         content = { content(isFocused) }
@@ -73,6 +73,9 @@ fun EntenPrimaryButton(
 ) {
     val palette = LocalEntenPalette.current
     var isFocused by remember { mutableStateOf(false) }
+    val focusBorder = remember(isFocused, palette.textPrimary) {
+        if (isFocused) BorderStroke(2.5.dp, palette.textPrimary) else null
+    }
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -81,7 +84,7 @@ fun EntenPrimaryButton(
             containerColor = palette.accent400,
             contentColor = palette.onAccent
         ),
-        border = if (isFocused) BorderStroke(2.5.dp, palette.textPrimary) else null,
+        border = focusBorder,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
         modifier = modifier
             .minimumInteractiveComponentSize()
@@ -102,6 +105,12 @@ fun EntenSecondaryButton(
 ) {
     val palette = LocalEntenPalette.current
     var isFocused by remember { mutableStateOf(false) }
+    val borderStroke = remember(isFocused, palette.focusRing, palette.borderStrong) {
+        BorderStroke(
+            width = if (isFocused) 2.dp else 1.dp,
+            color = if (isFocused) palette.focusRing else palette.borderStrong
+        )
+    }
     Button(
         onClick = onClick,
         enabled = enabled,
@@ -110,10 +119,7 @@ fun EntenSecondaryButton(
             containerColor = palette.surfaceElevated,
             contentColor = palette.textPrimary
         ),
-        border = BorderStroke(
-            width = if (isFocused) 2.dp else 1.dp,
-            color = if (isFocused) palette.focusRing else palette.borderStrong
-        ),
+        border = borderStroke,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         modifier = modifier
             .minimumInteractiveComponentSize()

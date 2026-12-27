@@ -3,16 +3,18 @@ package com.example.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 
 /**
- * Lädt Bilder speicherschonend per Coil (passende Skalierung, kein unnötiger RAM-Verbrauch)
- * mit Fallback auf die originalen EntenCenter2-Grafiken aus res/drawable-nodpi/.
+ * Lädt Bilder speicherschonend per Coil (RGB_565, gemerkter Request ohne Neu-Allokation,
+ * schneller Disk-Cache) mit Fallback auf die originalen EntenCenter2-Grafiken.
  */
 @Composable
 fun MediaArtwork(
@@ -31,13 +33,20 @@ fun MediaArtwork(
         )
     } else {
         val context = LocalContext.current
-        AsyncImage(
-            model = ImageRequest.Builder(context)
+        val request = remember(context, imageUrl, fallbackRes) {
+            ImageRequest.Builder(context)
                 .data(imageUrl)
+                .memoryCacheKey(imageUrl)
+                .diskCacheKey(imageUrl)
+                .allowRgb565(true)
+                .precision(Precision.INEXACT)
                 .crossfade(false)
                 .error(fallbackRes)
                 .placeholder(fallbackRes)
-                .build(),
+                .build()
+        }
+        AsyncImage(
+            model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier

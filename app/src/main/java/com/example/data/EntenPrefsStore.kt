@@ -178,6 +178,42 @@ class EntenPrefsStore(context: Context) {
         nativeTvPrefs.edit().putString(KEY_BOOKMARKS_JSON, root.toString()).apply()
     }
 
+    fun loadWatchProgress(): Map<String, WatchProgressEntry> {
+        val raw = nativeTvPrefs.getString(KEY_WATCH_PROGRESS_JSON, null).orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val result = mutableMapOf<String, WatchProgressEntry>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val o = root.optJSONObject(id) ?: continue
+                result[id] = WatchProgressEntry(
+                    positionFraction = o.optDouble("frac", 0.0).toFloat().coerceIn(0f, 1f),
+                    positionMs = o.optLong("posMs", 0L).coerceAtLeast(0L),
+                    updatedAtMs = o.optLong("ts", 0L).coerceAtLeast(0L),
+                    completed = o.optBoolean("done", false)
+                )
+            }
+            result.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveWatchProgress(map: Map<String, WatchProgressEntry>) {
+        val root = org.json.JSONObject()
+        map.forEach { (id, entry) ->
+            root.put(
+                id,
+                org.json.JSONObject()
+                    .put("frac", entry.positionFraction.toDouble())
+                    .put("posMs", entry.positionMs)
+                    .put("ts", entry.updatedAtMs)
+                    .put("done", entry.completed)
+            )
+        }
+        nativeTvPrefs.edit().putString(KEY_WATCH_PROGRESS_JSON, root.toString()).apply()
+    }
+
     companion object {
         // Exakte Legacy-Namen aus EntenCenter2
         const val PREFS_NAME = "entencenter_prefs"
@@ -216,5 +252,13 @@ class EntenPrefsStore(context: Context) {
         private const val KEY_PLAYER_ASPECT = "player_aspect"
         private const val KEY_PLAYER_ICONS_ONLY = "player_icons_only"
         private const val KEY_BOOKMARKS_JSON = "player_scene_bookmarks_v1"
+        private const val KEY_WATCH_PROGRESS_JSON = "player_watch_progress_v1"
     }
 }
+
+data class WatchProgressEntry(
+    val positionFraction: Float,
+    val positionMs: Long,
+    val updatedAtMs: Long,
+    val completed: Boolean
+)

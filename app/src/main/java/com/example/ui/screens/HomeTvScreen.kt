@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -88,20 +87,12 @@ fun HomeTvScreen(
     val palette = LocalEntenPalette.current
     if (state.preferences.homeDesign == HomeDesignId.DESIGN_5) {
         Design5HomeTileGrid(
-            state = state,
             onNavigate = onNavigate,
             onSelectCategoryAndOpenLibrary = onSelectCategoryAndOpenLibrary,
             modifier = modifier
         )
         return
     }
-
-    var duckMode by remember { mutableStateOf("auto") }
-    var duckPrompt by remember { mutableStateOf("") }
-    var heroIndex by remember { mutableIntStateOf(0) }
-    var radarTab by remember { mutableIntStateOf(0) }
-    val heroItems = state.mediaItems.take(6).ifEmpty { emptyList() }
-    val activeHero = heroItems.getOrNull(heroIndex % heroItems.size.coerceAtLeast(1))
 
     LazyColumn(
         modifier = modifier
@@ -110,464 +101,495 @@ fun HomeTvScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Status- & Aktionsleiste wie in EntenCenter2
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (state.nasStatus.isDemoMode) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.accent400.copy(alpha = 0.14f))
-                            .border(1.dp, palette.accent400.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = "Vorschau-Grafiken (EntenCenter2) • NAS unter Anmeldung verbinden",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accent300
-                        )
-                    }
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EntenSecondaryButton(
-                        onClick = onSyncNas,
-                        testTag = "home_refresh_nas_button"
-                    ) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Aktualisieren", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Infos & Cover laden")
-                    }
-                    EntenPrimaryButton(
-                        onClick = onSyncNas,
-                        testTag = "home_scan_nas_button"
-                    ) {
-                        Text("NAS jetzt scannen")
-                    }
-                }
-            }
+        item(key = "home_status_bar", contentType = "status_bar") {
+            HomeStatusActionBar(
+                isDemoMode = state.nasStatus.isDemoMode,
+                onSyncNas = onSyncNas
+            )
         }
 
-        // 1. "Frag die Ente" Card (exakt aus dem echten EC2 Screenshot!)
-        item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(R.drawable.ec_assistant_duck_avatar),
-                        contentDescription = stringResource(R.string.cd_assistant_avatar),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, palette.accent400.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Suche, Watchlisten & Playlists per Sprache oder Text",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.accent400
-                        )
-                        Text(
-                            text = "Frag die Ente",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = palette.textPrimary
-                        )
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
-                        "auto" to "Suche & Smart-KI",
-                        "watchlist" to "Watchlist erstellen",
-                        "playlist" to "Playlist erstellen"
-                    ).forEach { (id, label) ->
-                        val active = duckMode == id
-                        TvFocusCard(
-                            onClick = { duckMode = id },
-                            testTag = "duck_mode_$id",
-                            shape = RoundedCornerShape(10.dp),
-                            containerColor = if (active) palette.accent400 else palette.surfaceElevated,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) palette.onAccent else palette.textPrimary
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = duckPrompt,
-                        onValueChange = { duckPrompt = it },
-                        placeholder = { Text("z. B. Action mit etwas Krimi für heute Abend...") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = palette.accent400,
-                            unfocusedBorderColor = palette.borderStrong,
-                            focusedTextColor = palette.textPrimary,
-                            unfocusedTextColor = palette.textPrimary
-                        ),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("duck_prompt_input")
-                    )
-                    EntenPrimaryButton(
-                        onClick = {
-                            onAskDuck(duckPrompt.ifBlank { "Was kannst du mir heute Abend empfehlen?" }, duckMode)
-                            duckPrompt = ""
-                        },
-                        testTag = "duck_ask_button"
-                    ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ente fragen")
-                    }
-                }
-            }
+        // 1. "Frag die Ente" Card — eigener Rekompositions-Scope
+        item(key = "duck_prompt_card", contentType = "duck_prompt") {
+            DuckPromptCard(onAskDuck = onAskDuck)
         }
 
-        // 2. "Dein Enten Assistent empfiehlt" Hero-Karussell
-        if (activeHero != null) {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(palette.surface)
-                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Image(
-                                painter = painterResource(R.drawable.ec_assistant_duck_avatar),
-                                contentDescription = stringResource(R.string.cd_assistant_avatar),
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Analyse deines Nutzungsverhaltens & Sehverlaufs",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.accent400
-                                )
-                                Text(
-                                    text = "Dein Enten Assistent empfiehlt",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = palette.textPrimary
-                                )
-                            }
-                        }
-                        EntenSecondaryButton(
-                            onClick = { onNavigate(EntenRoute.ASSISTANT) },
-                            testTag = "hero_open_assistant_button"
-                        ) {
-                            Text("Assistent")
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, palette.borderStrong, RoundedCornerShape(14.dp))
-                    ) {
-                        MediaArtwork(
-                            imageUrl = activeHero.imageUrl,
-                            fallbackRes = activeHero.backdropRes,
-                            contentDescription = activeHero.title,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(
-                                            palette.bg.copy(alpha = 0.94f),
-                                            palette.bg.copy(alpha = 0.72f),
-                                            palette.bg.copy(alpha = 0.35f)
-                                        )
-                                    )
-                                )
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MediaArtwork(
-                                imageUrl = activeHero.imageUrl,
-                                fallbackRes = activeHero.posterRes,
-                                contentDescription = activeHero.title,
-                                modifier = Modifier
-                                    .width(116.dp)
-                                    .aspectRatio(2f / 3f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, palette.borderStrong, RoundedCornerShape(10.dp))
-                            )
-                            Spacer(Modifier.width(18.dp))
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Empfehlung ${heroIndex + 1} von ${heroItems.size} • ${activeHero.subtitle}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.accent400
-                                )
-                                Text(
-                                    text = activeHero.title,
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = activeHero.description,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = palette.textSecondary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    EntenPrimaryButton(
-                                        onClick = { onPlay(activeHero) },
-                                        testTag = "hero_play_button"
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Abspielen")
-                                    }
-                                    EntenSecondaryButton(
-                                        onClick = { onOpenDetail(activeHero) },
-                                        testTag = "hero_detail_button"
-                                    ) {
-                                        Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("Details")
-                                    }
-                                    EntenSecondaryButton(
-                                        onClick = { onToggleWatchlist(activeHero.id) },
-                                        testTag = "hero_watchlist_button"
-                                    ) {
-                                        Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(if (activeHero.isInWatchlist) "Auf Merkliste" else "Merken")
-                                    }
-                                }
-                            }
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                IconButton(
-                                    onClick = {
-                                        heroIndex = if (heroIndex > 0) heroIndex - 1 else heroItems.lastIndex
-                                    },
-                                    modifier = Modifier.testTag("hero_prev_button")
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                        contentDescription = "Vorherige Empfehlung",
-                                        tint = palette.textPrimary
-                                    )
-                                }
-                                IconButton(
-                                    onClick = {
-                                        heroIndex = (heroIndex + 1) % heroItems.size
-                                    },
-                                    modifier = Modifier.testTag("hero_next_button")
-                                ) {
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                        contentDescription = "Nächste Empfehlung",
-                                        tint = palette.textPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            heroItems.indices.forEach { i ->
-                                Box(
-                                    modifier = Modifier
-                                        .height(6.dp)
-                                        .width(if (i == heroIndex) 26.dp else 10.dp)
-                                        .clip(CircleShape)
-                                        .background(if (i == heroIndex) palette.accent400 else palette.borderStrong)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "${heroIndex + 1} / ${heroItems.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textMuted
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3. Horizontale Medienreihe ("Weiterschauen" / Design-3-Kategorie-Farbakzente)
-        item {
-            val sectionAccent = if (state.preferences.homeDesign == HomeDesignId.DESIGN_3) {
-                Design3CategoryColorsDefault["continue"] ?: palette.accent400
-            } else {
-                palette.accent400
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Weiterschauen & Highlights",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = sectionAccent
+        // 2. Hero-Karussell — eigener Rekompositions-Scope
+        if (state.mediaItems.isNotEmpty()) {
+            item(key = "hero_carousel", contentType = "hero") {
+                HeroCarouselSection(
+                    mediaItems = state.mediaItems,
+                    onPlay = onPlay,
+                    onOpenDetail = onOpenDetail,
+                    onToggleWatchlist = onToggleWatchlist,
+                    onOpenAssistant = { onNavigate(EntenRoute.ASSISTANT) }
                 )
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(state.mediaItems, key = { it.id }) { item ->
-                        TvFocusCard(
-                            onClick = { onOpenDetail(item) },
-                            testTag = "home_media_card_${item.id}",
-                            contentPadding = PaddingValues(8.dp),
-                            modifier = Modifier.width(if (state.preferences.homeDesign == HomeDesignId.DESIGN_2) 156.dp else 184.dp)
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Box {
-                                    MediaArtwork(
-                                        imageUrl = item.imageUrl,
-                                        fallbackRes = item.posterRes,
-                                        contentDescription = item.title,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(16f / 10f)
-                                            .clip(RoundedCornerShape(8.dp))
-                                    )
-                                    Text(
-                                        text = item.resolutionBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.onAccent,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(6.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(palette.accent400)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                if (item.progressFraction > 0f) {
-                                    LinearProgressIndicator(
-                                        progress = { item.progressFraction },
-                                        color = sectionAccent,
-                                        trackColor = palette.border,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(4.dp)
-                                            .clip(CircleShape)
-                                    )
-                                }
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.genre} • ${item.codecBadge}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = palette.textMuted,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
 
-        // 4. "Enten-Radar" Card (wie unten im echten EC2 Screenshot!)
-        item {
-            Column(
+        // 3. Hauptzeile "Weiterschauen & Highlights" — gemerkte Sortierung, Recyling per key/contentType
+        item(key = "continue_watching_row", contentType = "media_row") {
+            ContinueWatchingRow(
+                mediaItems = state.mediaItems,
+                homeDesign = state.preferences.homeDesign,
+                onOpenDetail = onOpenDetail
+            )
+        }
+
+        // 4. "Enten-Radar" Card — eigener Rekompositions-Scope
+        item(key = "enten_radar_card", contentType = "radar") {
+            EntenRadarCard(onNavigate = onNavigate)
+        }
+    }
+}
+
+@Composable
+private fun HomeStatusActionBar(
+    isDemoMode: Boolean,
+    onSyncNas: () -> Unit
+) {
+    val palette = LocalEntenPalette.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isDemoMode) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(16.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .background(palette.accent400.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                    .border(1.dp, palette.accent400.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Serienkalender & Filmstarts im Überblick",
+                    text = "Vorschau-Grafiken (EntenCenter2) • NAS unter Anmeldung verbinden",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.accent300
+                )
+            }
+        } else {
+            Spacer(Modifier.width(1.dp))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            EntenSecondaryButton(
+                onClick = onSyncNas,
+                testTag = "home_refresh_nas_button"
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Aktualisieren", modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Infos & Cover laden")
+            }
+            EntenPrimaryButton(
+                onClick = onSyncNas,
+                testTag = "home_scan_nas_button"
+            ) {
+                Text("NAS jetzt scannen")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DuckPromptCard(
+    onAskDuck: (String, String) -> Unit
+) {
+    val palette = LocalEntenPalette.current
+    var duckMode by remember { mutableStateOf("auto") }
+    var duckPrompt by remember { mutableStateOf("") }
+    val duckModes = remember {
+        listOf(
+            "auto" to "Suche & Smart-KI",
+            "watchlist" to "Watchlist erstellen",
+            "playlist" to "Playlist erstellen"
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(R.drawable.ec_assistant_duck_avatar),
+                contentDescription = stringResource(R.string.cd_assistant_avatar),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, palette.accent400.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            )
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    text = "Suche, Watchlisten & Playlists per Sprache oder Text",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.accent400
                 )
                 Text(
-                    text = "Enten-Radar",
+                    text = "Frag die Ente",
                     style = MaterialTheme.typography.headlineMedium,
                     color = palette.textPrimary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("1. Serienstarts", "2. Neue Folgen", "3. Filmstarts").forEachIndexed { idx, label ->
-                        val active = radarTab == idx
-                        TvFocusCard(
-                            onClick = { radarTab = idx },
-                            testTag = "radar_tab_$idx",
-                            shape = RoundedCornerShape(10.dp),
-                            containerColor = if (active) palette.accent400 else palette.surfaceElevated,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            duckModes.forEach { (id, label) ->
+                val active = duckMode == id
+                TvFocusCard(
+                    onClick = { duckMode = id },
+                    testTag = "duck_mode_$id",
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = if (active) palette.accent400 else palette.surfaceElevated,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) palette.onAccent else palette.textPrimary
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = duckPrompt,
+                onValueChange = { duckPrompt = it },
+                placeholder = { Text("z. B. Action mit etwas Krimi für heute Abend...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent400,
+                    unfocusedBorderColor = palette.borderStrong,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("duck_prompt_input")
+            )
+            EntenPrimaryButton(
+                onClick = {
+                    onAskDuck(duckPrompt.ifBlank { "Was kannst du mir heute Abend empfehlen?" }, duckMode)
+                    duckPrompt = ""
+                },
+                testTag = "duck_ask_button"
+            ) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Ente fragen")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroCarouselSection(
+    mediaItems: List<EntenMediaItem>,
+    onPlay: (EntenMediaItem) -> Unit,
+    onOpenDetail: (EntenMediaItem) -> Unit,
+    onToggleWatchlist: (String) -> Unit,
+    onOpenAssistant: () -> Unit
+) {
+    val palette = LocalEntenPalette.current
+    var heroIndex by remember { mutableIntStateOf(0) }
+    val heroItems = remember(mediaItems) { mediaItems.take(6) }
+    val safeIndex = if (heroItems.isNotEmpty()) heroIndex % heroItems.size else 0
+    val activeHero = heroItems.getOrNull(safeIndex) ?: return
+    val heroScrim = remember(palette.bg) {
+        Brush.horizontalGradient(
+            listOf(
+                palette.bg.copy(alpha = 0.94f),
+                palette.bg.copy(alpha = 0.72f),
+                palette.bg.copy(alpha = 0.35f)
+            )
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Image(
+                    painter = painterResource(R.drawable.ec_assistant_duck_avatar),
+                    contentDescription = stringResource(R.string.cd_assistant_avatar),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                )
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "Analyse deines Nutzungsverhaltens & Sehverlaufs",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.accent400
+                    )
+                    Text(
+                        text = "Dein Enten Assistent empfiehlt",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = palette.textPrimary
+                    )
+                }
+            }
+            EntenSecondaryButton(
+                onClick = onOpenAssistant,
+                testTag = "hero_open_assistant_button"
+            ) {
+                Text("Assistent")
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, palette.borderStrong, RoundedCornerShape(14.dp))
+        ) {
+            MediaArtwork(
+                imageUrl = activeHero.imageUrl,
+                fallbackRes = activeHero.backdropRes,
+                contentDescription = activeHero.title,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(heroScrim)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MediaArtwork(
+                    imageUrl = activeHero.imageUrl,
+                    fallbackRes = activeHero.posterRes,
+                    contentDescription = activeHero.title,
+                    modifier = Modifier
+                        .width(116.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .border(1.dp, palette.borderStrong, RoundedCornerShape(10.dp))
+                )
+                Spacer(Modifier.width(18.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Empfehlung ${safeIndex + 1} von ${heroItems.size} • ${activeHero.subtitle}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = palette.accent400
+                    )
+                    Text(
+                        text = activeHero.title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = palette.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = activeHero.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        EntenPrimaryButton(
+                            onClick = { onPlay(activeHero) },
+                            testTag = "hero_play_button"
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (active) palette.onAccent else palette.textPrimary
-                            )
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Abspielen")
+                        }
+                        EntenSecondaryButton(
+                            onClick = { onOpenDetail(activeHero) },
+                            testTag = "hero_detail_button"
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Details")
+                        }
+                        EntenSecondaryButton(
+                            onClick = { onToggleWatchlist(activeHero.id) },
+                            testTag = "hero_watchlist_button"
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (activeHero.isInWatchlist) "Auf Merkliste" else "Merken")
                         }
                     }
-                    EntenSecondaryButton(
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    IconButton(
                         onClick = {
-                            onNavigate(if (radarTab == 2) EntenRoute.FILMSTARTS else EntenRoute.CALENDAR)
+                            heroIndex = if (safeIndex > 0) safeIndex - 1 else heroItems.lastIndex
                         },
-                        testTag = "radar_open_full_button"
+                        modifier = Modifier.testTag("hero_prev_button")
                     ) {
-                        Text("Alle öffnen")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "Vorherige Empfehlung",
+                            tint = palette.textPrimary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            heroIndex = (safeIndex + 1) % heroItems.size
+                        },
+                        modifier = Modifier.testTag("hero_next_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Nächste Empfehlung",
+                            tint = palette.textPrimary
+                        )
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                heroItems.indices.forEach { i ->
+                    Box(
+                        modifier = Modifier
+                            .height(6.dp)
+                            .width(if (i == safeIndex) 26.dp else 10.dp)
+                            .background(
+                                color = if (i == safeIndex) palette.accent400 else palette.borderStrong,
+                                shape = CircleShape
+                            )
+                    )
+                }
+            }
+            Text(
+                text = "${safeIndex + 1} / ${heroItems.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.textMuted
+            )
+        }
+    }
+}
+
+@Composable
+private fun ContinueWatchingRow(
+    mediaItems: List<EntenMediaItem>,
+    homeDesign: HomeDesignId,
+    onOpenDetail: (EntenMediaItem) -> Unit
+) {
+    val palette = LocalEntenPalette.current
+    val sectionAccent = if (homeDesign == HomeDesignId.DESIGN_3) {
+        Design3CategoryColorsDefault["continue"] ?: palette.accent400
+    } else {
+        palette.accent400
+    }
+    val cardWidth = if (homeDesign == HomeDesignId.DESIGN_2) 156.dp else 184.dp
+    val orderedContinue = remember(mediaItems) {
+        mediaItems.sortedByDescending { item ->
+            when {
+                item.progressFraction in 0.01f..0.94f -> 2f + item.progressFraction
+                item.progressFraction >= 0.95f -> 0.5f
+                else -> 1f
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = "Weiterschauen & Highlights",
+            style = MaterialTheme.typography.titleLarge,
+            color = sectionAccent
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(
+                items = orderedContinue,
+                key = { it.id },
+                contentType = { "continue_media_card" }
+            ) { item ->
+                TvFocusCard(
+                    onClick = { onOpenDetail(item) },
+                    testTag = "home_media_card_${item.id}",
+                    contentPadding = PaddingValues(8.dp),
+                    modifier = Modifier.width(cardWidth)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box {
+                            MediaArtwork(
+                                imageUrl = item.imageUrl,
+                                fallbackRes = item.posterRes,
+                                contentDescription = item.title,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 10f)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                            Text(
+                                text = item.resolutionBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.onAccent,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .background(palette.accent400, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (item.progressFraction > 0f) {
+                            LinearProgressIndicator(
+                                progress = { item.progressFraction },
+                                color = sectionAccent,
+                                trackColor = palette.border,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${item.genre} • ${item.codecBadge}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -576,8 +598,62 @@ fun HomeTvScreen(
 }
 
 @Composable
+private fun EntenRadarCard(
+    onNavigate: (EntenRoute) -> Unit
+) {
+    val palette = LocalEntenPalette.current
+    var radarTab by remember { mutableIntStateOf(0) }
+    val radarTabs = remember { listOf("1. Serienstarts", "2. Neue Folgen", "3. Filmstarts") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface, RoundedCornerShape(16.dp))
+            .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = "Serienkalender & Filmstarts im Überblick",
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.accent400
+        )
+        Text(
+            text = "Enten-Radar",
+            style = MaterialTheme.typography.headlineMedium,
+            color = palette.textPrimary
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            radarTabs.forEachIndexed { idx, label ->
+                val active = radarTab == idx
+                TvFocusCard(
+                    onClick = { radarTab = idx },
+                    testTag = "radar_tab_$idx",
+                    shape = RoundedCornerShape(10.dp),
+                    containerColor = if (active) palette.accent400 else palette.surfaceElevated,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (active) palette.onAccent else palette.textPrimary
+                    )
+                }
+            }
+            EntenSecondaryButton(
+                onClick = {
+                    onNavigate(if (radarTab == 2) EntenRoute.FILMSTARTS else EntenRoute.CALENDAR)
+                },
+                testTag = "radar_open_full_button"
+            ) {
+                Text("Alle öffnen")
+            }
+        }
+    }
+}
+
+@Composable
 private fun Design5HomeTileGrid(
-    state: EntenUiState,
     onNavigate: (EntenRoute) -> Unit,
     onSelectCategoryAndOpenLibrary: (MediaCategory) -> Unit,
     modifier: Modifier = Modifier
@@ -601,7 +677,11 @@ private fun Design5HomeTileGrid(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(Design5TileId.entries) { tile ->
+            items(
+                items = Design5TileId.entries,
+                key = { it.id },
+                contentType = { "d5_tile" }
+            ) { tile ->
                 val color = Design5TilePresets[tile.ordinal % Design5TilePresets.size].color
                 TvFocusCard(
                     onClick = {

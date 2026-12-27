@@ -35,7 +35,9 @@ Stand: Kompilierbarer Dual-Pfad-Build (`compile_applet` grün). Endgültig ferti
 - [x] Echte Audio- & Untertitelspur-Auswahl (`TrackSelectionOverride` / Untertitel aus)
 - [x] Echter Equalizer & `LoudnessEnhancer` (`Flat`, `Stimmen-Boost`, `Nachtmodus`, `Bass-Boost`, `Kino`), Sleep-Timer-Countdown mit Auto-Pause (nur aktiv wenn Timer läuft), persistente Szenen-Lesezeichen (`SharedPreferences`), Warteschlange/`Nächster`/Shuffle/Repeat, PiP (`PictureInPictureParams`), Screenshot (`PixelCopy`) — Chromecast im TV-Modus entfernt (auf Handy/Tablet unverändert enthalten)
 - [x] Optimierte Intervalle: TV-Uhr `HH:mm` alle `60 s`, TV- & WebView-Player-Fortschritt `1000 ms`, NAS-Status-Polling `30 s`, Presence `60 s`, optionaler Schalter `Hero-Slider Autoplay` im Handy/Tablet-Profil (Energiesparmodus)
+- [x] Schneller Fortschritts-Sync im TV-Pfad: lokales Sofort-Update + `Weiterschauen`-Sortierung nach vorn + Auto-Resume, Push an `POST /api/nas/watch-state` (`positionUpdatedAtMs`, `15 s` beim Abspielen sowie sofort bei Pause/Seek/Abschließen/Beenden -> WebSocket-Push `nas:history_updated` an Handy/Tablet) und Refresh bei `onResume()`
 - [x] NAS-Aufrufe für Handover (`/api/nas/handover`) & Watch Together (`/api/nas/watch-together/rooms`)
 - [x] Fehlerkarte mit Retry & Extern öffnen
+- [ ] Nativer TV-Bearer-Token-Login (`POST /api/nas/watch-state` und `/api/nas/catalog` verlangen auf `EntenCenter2` `requireNasAuth`; aktuell wird im nativen TV-Pfad noch ein leerer Token gesendet)
 - [ ] CPU- und RAM-Messung auf echtem TV (Alt vs. Neu)
 - [ ] Endgültiger Test auf echtem Smartphone/Tablet + Android TV / Google TV & Key-Rotation-Secrets (`lineage`)

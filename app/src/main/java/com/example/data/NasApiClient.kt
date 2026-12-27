@@ -41,12 +41,15 @@ class NasApiClient {
         }
     }
 
-    suspend fun fetchCatalog(baseUrl: String): Result<List<EntenMediaItem>> = withContext(Dispatchers.IO) {
+    suspend fun fetchCatalog(baseUrl: String, authToken: String = ""): Result<List<EntenMediaItem>> = withContext(Dispatchers.IO) {
         val clean = normalizeBaseUrl(baseUrl)
         if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Keine NAS-URL gesetzt."))
         try {
-            val req = Request.Builder().url("$clean/api/nas/catalog").get().build()
-            client.newCall(req).execute().use { resp ->
+            val reqBuilder = Request.Builder().url("$clean/api/nas/catalog").get()
+            if (authToken.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer $authToken")
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
                 val body = resp.body?.string().orEmpty()
                 val arr = JSONArray(body)
@@ -67,6 +70,16 @@ class NasApiClient {
                             MediaCategory.SERIES -> R.drawable.ec_poster_dark_matter
                             else -> R.drawable.ec_cover_nas_video
                         }
+                        val durationMin = obj.optInt("durationMinutes", obj.optInt("totalDurationMinutes", 0))
+                        val watchedMin = obj.optDouble("watchedMinutes", 0.0)
+                        val watchedSec = obj.optDouble("watchedSeconds", watchedMin * 60.0)
+                        val completed = obj.optBoolean("completed", false)
+                        val computedFraction = when {
+                            completed -> 1f
+                            obj.has("progressFraction") -> obj.optDouble("progressFraction", 0.0).toFloat()
+                            durationMin > 0 -> (watchedSec / (durationMin * 60.0)).toFloat()
+                            else -> 0f
+                        }.coerceIn(0f, 1f)
                         add(
                             EntenMediaItem(
                                 id = obj.optString("id", "nas-$i"),
@@ -77,7 +90,8 @@ class NasApiClient {
                                 year = obj.optInt("year", 2025),
                                 genre = obj.optString("genre", "NAS"),
                                 rating = obj.optDouble("rating", 0.0).toFloat(),
-                                durationMinutes = obj.optInt("durationMinutes", 0),
+                                durationMinutes = durationMin,
+                                progressFraction = computedFraction,
                                 streamUrl = obj.optString("streamUrl", "").takeIf { it.isNotBlank() }?.let {
                                     if (it.startsWith("http")) it else "$clean$it"
                                 },
@@ -183,6 +197,45 @@ class NasApiClient {
                 val code = runCatching { JSONObject(body).optString("code", JSONObject(body).optString("roomId", "")) }
                     .getOrDefault("")
                 Result.success(if (code.isNotBlank()) "Raum aktiv: $code" else "Watch-Together-Raum auf NAS erstellt.")
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Synchronisiert den Wiedergabefortschritt exakt im Format von EntenCenter2
+     * (POST /api/nas/watch-state), sodass server.ts ihn per WebSocket sofort an
+     * Smartphone & Tablet weiterleitet.
+     */
+    suspend fun syncWatchState(
+        baseUrl: String,
+        authToken: String,
+        mediaId: String,
+        watchedMinutes: Int,
+        watchedSeconds: Long,
+        positionUpdatedAtMs: Long,
+        completed: Boolean
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val clean = normalizeBaseUrl(baseUrl)
+        if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Keine NAS-URL gesetzt."))
+        try {
+            val payload = JSONObject()
+                .put("mediaId", mediaId)
+                .put("watchedMinutes", watchedMinutes.coerceAtLeast(0))
+                .put("watchedSeconds", watchedSeconds.coerceAtLeast(0L))
+                .put("positionUpdatedAtMs", positionUpdatedAtMs)
+                .put("incrementEpisode", false)
+                .put("completed", completed)
+            val reqBuilder = Request.Builder()
+                .url("$clean/api/nas/watch-state")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+            if (authToken.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer $authToken")
+            }
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
+                Result.success(Unit)
             }
         } catch (e: Exception) {
             Result.failure(e)

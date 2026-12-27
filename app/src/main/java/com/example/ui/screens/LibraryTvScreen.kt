@@ -101,7 +101,7 @@ fun LibraryTvScreen(
         )
 
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(MediaCategory.entries) { cat ->
+            items(MediaCategory.entries, key = { it.id }, contentType = { "category_chip" }) { cat ->
                 val active = state.selectedCategory == cat
                 TvFocusCard(
                     onClick = { onSelectCategory(cat) },
@@ -139,7 +139,7 @@ fun LibraryTvScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(filtered, key = { it.id }) { item ->
+                items(filtered, key = { it.id }, contentType = { "library_card" }) { item ->
                     TvFocusCard(
                         onClick = { onOpenDetail(item) },
                         testTag = "library_item_${item.id}",
