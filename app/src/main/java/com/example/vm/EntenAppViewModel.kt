@@ -1,0 +1,522 @@
+package com.example.vm
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AiRepository
+import com.example.data.AiResult
+import com.example.data.AiTaskModel
+import com.example.data.AppUpdateInfo
+import com.example.data.AppUpdater
+import com.example.data.ChatMessage
+import com.example.data.DownloadEntry
+import com.example.data.EntenCatalogState
+import com.example.data.EntenMediaItem
+import com.example.data.EntenPreferences
+import com.example.data.EntenPrefsStore
+import com.example.data.EntenRoute
+import com.example.data.FirebaseEntenAiRepository
+import com.example.data.ImageGenSize
+import com.example.data.MediaCategory
+import com.example.data.NasApiClient
+import com.example.data.NasStatus
+import com.example.data.NotificationItem
+import com.example.data.PlayerSettings
+import com.example.ui.theme.AutoThemeConfig
+import com.example.ui.theme.Design4ColorSelection
+import com.example.ui.theme.HomeDesignId
+import com.example.ui.theme.ThemePresetId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class EntenUiState(
+    val currentRoute: EntenRoute = EntenRoute.HOME,
+    val backStack: List<EntenRoute> = emptyList(),
+    val isSidebarOpen: Boolean = true,
+    val preferences: EntenPreferences = EntenPreferences(),
+    val nasStatus: NasStatus = NasStatus(),
+    val hasLegacyVault: Boolean = false,
+    val mediaItems: List<EntenMediaItem> = EntenCatalogState.previewItems,
+    val selectedCategory: MediaCategory = MediaCategory.ALL,
+    val searchQuery: String = "",
+    val selectedMediaForDetail: EntenMediaItem? = null,
+    val activePlaybackItem: EntenMediaItem? = null,
+    val isPlayerOpen: Boolean = false,
+    val notifications: List<NotificationItem> = emptyList(),
+    val downloads: List<DownloadEntry> = emptyList(),
+    val chatMessages: List<ChatMessage> = emptyList(),
+    val isAiLoading: Boolean = false,
+    val aiError: String? = null,
+    val aiMode: String = "auto",
+    val selectedAiModel: AiTaskModel = AiTaskModel.GENERAL,
+    val selectedImageSize: ImageGenSize = ImageGenSize.SIZE_1K,
+    val isGeneratingImage: Boolean = false,
+    val generatedImageBitmap: Bitmap? = null,
+    val lastGeneratedImageStatus: String? = null,
+    val lastTtsStatus: String? = null,
+    val updateInfo: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val updateError: String? = null,
+    val downloadProgress: Float = 0f,
+    val isDownloadingApk: Boolean = false,
+    val downloadedApkFile: File? = null,
+    val statusBanner: String? = null,
+    val adminBroadcastStatus: String? = null,
+    val isSendingBroadcast: Boolean = false
+)
+
+class EntenAppViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val prefsStore = EntenPrefsStore(application)
+    private val nasClient = NasApiClient()
+    val updater = AppUpdater(application)
+    private val aiRepository: AiRepository = FirebaseEntenAiRepository.createDefault(application)
+
+    private val _uiState = MutableStateFlow(
+        EntenUiState(
+            preferences = prefsStore.loadPreferences(),
+            nasStatus = NasStatus(
+                serverUrl = prefsStore.readSavedServerUrl(),
+                activeUser = prefsStore.readActiveUserLabel(),
+                isDemoMode = prefsStore.readSavedServerUrl().isBlank()
+            ),
+            hasLegacyVault = prefsStore.readHasLegacyVault()
+        )
+    )
+    val uiState: StateFlow<EntenUiState> = _uiState.asStateFlow()
+
+    val isFirebaseAiReady: Boolean
+        get() = aiRepository.isFirebaseConfigured
+
+    init {
+        val savedUrl = prefsStore.readSavedServerUrl()
+        if (savedUrl.isNotBlank()) {
+            connectAndSyncNas(savedUrl)
+        }
+    }
+
+    fun navigateTo(route: EntenRoute) {
+        if (route == EntenRoute.PLAYER) return
+        _uiState.update { state ->
+            if (state.currentRoute == route) state
+            else state.copy(
+                backStack = (state.backStack + state.currentRoute).takeLast(12),
+                currentRoute = route,
+                statusBanner = null
+            )
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        val s = _uiState.value
+        if (s.isPlayerOpen) {
+            closePlayer()
+            return true
+        }
+        if (s.selectedMediaForDetail != null) {
+            dismissDetail()
+            return true
+        }
+        if (s.backStack.isNotEmpty()) {
+            val prev = s.backStack.last()
+            _uiState.update {
+                it.copy(currentRoute = prev, backStack = it.backStack.dropLast(1))
+            }
+            return true
+        }
+        if (s.currentRoute != EntenRoute.HOME) {
+            _uiState.update { it.copy(currentRoute = EntenRoute.HOME) }
+            return true
+        }
+        return false
+    }
+
+    fun toggleSidebar() {
+        _uiState.update { it.copy(isSidebarOpen = !it.isSidebarOpen) }
+    }
+
+    fun selectCategory(category: MediaCategory) {
+        _uiState.update { it.copy(selectedCategory = category) }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun openDetail(item: EntenMediaItem) {
+        _uiState.update { it.copy(selectedMediaForDetail = item) }
+    }
+
+    fun dismissDetail() {
+        _uiState.update { it.copy(selectedMediaForDetail = null) }
+    }
+
+    fun openPlayer(item: EntenMediaItem) {
+        _uiState.update {
+            it.copy(
+                selectedMediaForDetail = null,
+                activePlaybackItem = item,
+                isPlayerOpen = true
+            )
+        }
+    }
+
+    fun closePlayer() {
+        _uiState.update { it.copy(isPlayerOpen = false) }
+    }
+
+    fun toggleWatchlist(itemId: String) {
+        _uiState.update { state ->
+            state.copy(
+                mediaItems = state.mediaItems.map {
+                    if (it.id == itemId) it.copy(isInWatchlist = !it.isInWatchlist) else it
+                }
+            )
+        }
+    }
+
+    fun updateThemePreset(preset: ThemePresetId) {
+        updatePreferences { it.copy(themePreset = preset) }
+    }
+
+    fun updateHomeDesign(design: HomeDesignId) {
+        updatePreferences { it.copy(homeDesign = design) }
+    }
+
+    fun updateAutoTheme(auto: AutoThemeConfig) {
+        updatePreferences { it.copy(autoTheme = auto) }
+    }
+
+    fun updateDesign4Colors(colors: Design4ColorSelection) {
+        updatePreferences { it.copy(design4Colors = colors) }
+    }
+
+    fun updateDesign5Colors(accentHex: String, baseHex: String) {
+        updatePreferences { it.copy(design5AccentHex = accentHex, design5BaseHex = baseHex) }
+    }
+
+    fun updatePlayerSettings(transform: (PlayerSettings) -> PlayerSettings) {
+        updatePreferences { it.copy(playerSettings = transform(it.playerSettings)) }
+    }
+
+    fun updateTvBackLongPress(enabled: Boolean) {
+        updatePreferences { it.copy(tvBackLongPressEnabled = enabled) }
+    }
+
+    private fun updatePreferences(transform: (EntenPreferences) -> EntenPreferences) {
+        val next = transform(_uiState.value.preferences)
+        prefsStore.savePreferences(next)
+        _uiState.update { it.copy(preferences = next) }
+    }
+
+    fun saveUserAndConnect(username: String, serverUrl: String) {
+        val cleanUser = username.trim().ifEmpty { "Gast" }
+        prefsStore.saveActiveUserLabel(cleanUser)
+        prefsStore.saveServerUrl(serverUrl)
+        _uiState.update {
+            it.copy(
+                nasStatus = it.nasStatus.copy(activeUser = cleanUser, serverUrl = serverUrl.trim())
+            )
+        }
+        connectAndSyncNas(serverUrl)
+    }
+
+    fun connectAndSyncNas(rawUrl: String) {
+        val cleanUrl = rawUrl.trim()
+        if (cleanUrl.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    nasStatus = it.nasStatus.copy(
+                        isConnected = false,
+                        latencyMs = null,
+                        lastError = "Bitte NAS-Adresse eingeben (z. B. http://192.168.178.100:3000).",
+                        isDemoMode = true
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            val health = nasClient.pingHealth(cleanUrl)
+            health.fold(
+                onSuccess = { ms ->
+                    val catalog = nasClient.fetchCatalog(cleanUrl).getOrNull()
+                    _uiState.update { state ->
+                        state.copy(
+                            nasStatus = state.nasStatus.copy(
+                                serverUrl = cleanUrl,
+                                isConnected = true,
+                                latencyMs = ms,
+                                lastError = null,
+                                isDemoMode = catalog.isNullOrEmpty()
+                            ),
+                            mediaItems = if (!catalog.isNullOrEmpty()) catalog else state.mediaItems,
+                            statusBanner = if (!catalog.isNullOrEmpty()) {
+                                "NAS verbunden (${catalog.size} Einträge geladen)."
+                            } else {
+                                "NAS erreichbar ($ms ms). Katalog noch leer oder Format abweichend."
+                            }
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            nasStatus = state.nasStatus.copy(
+                                serverUrl = cleanUrl,
+                                isConnected = false,
+                                latencyMs = null,
+                                lastError = err.localizedMessage ?: "NAS nicht erreichbar.",
+                                isDemoMode = true
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun sendAdminBroadcast(type: String, title: String, message: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (title.isBlank() || message.isBlank()) {
+            _uiState.update { it.copy(adminBroadcastStatus = "Bitte Titel und Nachricht ausfüllen.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSendingBroadcast = true, adminBroadcastStatus = null) }
+            val result = nasClient.sendAdminBroadcast(url, type, title, message)
+            result.fold(
+                onSuccess = {
+                    val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date())
+                    _uiState.update {
+                        it.copy(
+                            isSendingBroadcast = false,
+                            adminBroadcastStatus = "Erfolgreich an alle Benutzer gesendet.",
+                            notifications = listOf(
+                                NotificationItem(
+                                    id = "bc-${System.currentTimeMillis()}",
+                                    title = "[$type] $title",
+                                    body = message,
+                                    type = type,
+                                    timestampLabel = "$time Uhr"
+                                )
+                            ) + it.notifications
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSendingBroadcast = false,
+                            adminBroadcastStatus = "Verbindung zum NAS beim Senden fehlgeschlagen: ${err.localizedMessage ?: "Fehler"}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    // --- KI (Enten-Assistent) ---
+    fun setAiMode(mode: String) {
+        _uiState.update { it.copy(aiMode = mode) }
+    }
+
+    fun setAiModel(model: AiTaskModel) {
+        _uiState.update { it.copy(selectedAiModel = model) }
+    }
+
+    fun setImageGenSize(size: ImageGenSize) {
+        _uiState.update { it.copy(selectedImageSize = size) }
+    }
+
+    fun sendChatMessage(input: String) {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return
+        val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date())
+        val userMsg = ChatMessage(
+            id = "u-${System.currentTimeMillis()}",
+            role = "user",
+            text = trimmed,
+            timestampLabel = time
+        )
+        val botId = "m-${System.currentTimeMillis() + 1}"
+        val historyWithUser = _uiState.value.chatMessages + userMsg
+        _uiState.update {
+            it.copy(
+                chatMessages = historyWithUser,
+                isAiLoading = true,
+                aiError = null
+            )
+        }
+        viewModelScope.launch {
+            val state = _uiState.value
+            val result = aiRepository.chatStream(
+                history = historyWithUser,
+                userMessage = trimmed,
+                model = state.selectedAiModel,
+                mode = state.aiMode,
+                onDelta = { partial ->
+                    _uiState.update { cur ->
+                        val exists = cur.chatMessages.any { it.id == botId }
+                        val updatedList = if (exists) {
+                            cur.chatMessages.map { if (it.id == botId) it.copy(text = partial) else it }
+                        } else {
+                            cur.chatMessages + ChatMessage(
+                                id = botId,
+                                role = "model",
+                                text = partial,
+                                modelLabel = "${state.selectedAiModel.label} (Stream)",
+                                timestampLabel = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date())
+                            )
+                        }
+                        cur.copy(chatMessages = updatedList, isAiLoading = false)
+                    }
+                }
+            )
+            when (result) {
+                is AiResult.Success -> {
+                    _uiState.update { cur ->
+                        val exists = cur.chatMessages.any { it.id == botId }
+                        val finalMsg = ChatMessage(
+                            id = botId,
+                            role = "model",
+                            text = result.data,
+                            modelLabel = result.modelUsed,
+                            timestampLabel = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date())
+                        )
+                        val updated = if (exists) {
+                            cur.chatMessages.map { if (it.id == botId) finalMsg else it }
+                        } else {
+                            cur.chatMessages + finalMsg
+                        }
+                        cur.copy(chatMessages = updated, isAiLoading = false)
+                    }
+                }
+                is AiResult.Error -> {
+                    _uiState.update { it.copy(isAiLoading = false, aiError = result.message) }
+                }
+            }
+        }
+    }
+
+    fun askTtsForText(text: String) {
+        viewModelScope.launch {
+            when (val res = aiRepository.synthesizeSpeechSummary(text)) {
+                is AiResult.Success -> _uiState.update { it.copy(lastTtsStatus = res.data) }
+                is AiResult.Error -> _uiState.update { it.copy(lastTtsStatus = "Fehler: ${res.message}") }
+            }
+        }
+    }
+
+    fun requestGeneratedImage(prompt: String) {
+        if (prompt.isBlank()) return
+        val size = _uiState.value.selectedImageSize
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isGeneratingImage = true,
+                    lastGeneratedImageStatus = "Generiere Bild (${size.label}) mit gemini-nano-banana-2.1 (kann 30–60s dauern)..."
+                )
+            }
+            when (val res = aiRepository.generatePosterImage(prompt, size)) {
+                is AiResult.Success -> _uiState.update {
+                    it.copy(
+                        isGeneratingImage = false,
+                        generatedImageBitmap = res.data,
+                        lastGeneratedImageStatus = "Bild erstellt (${res.modelUsed})."
+                    )
+                }
+                is AiResult.Error -> _uiState.update {
+                    it.copy(
+                        isGeneratingImage = false,
+                        lastGeneratedImageStatus = "Fehler: ${res.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    // --- In-App-Updater ---
+    fun checkForUpdates() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true, updateError = null) }
+            updater.fetchLatestRelease().fold(
+                onSuccess = { info ->
+                    _uiState.update { it.copy(isCheckingUpdate = false, updateInfo = info) }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateError = err.localizedMessage ?: "Update-Prüfung fehlgeschlagen."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadLatestApk() {
+        val info = _uiState.value.updateInfo ?: return
+        val apkUrl = info.apkUrl ?: run {
+            _uiState.update { it.copy(updateError = "Dieses Release enthält keine APK-Datei.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isDownloadingApk = true, downloadProgress = 0f, updateError = null) }
+            updater.downloadApk(apkUrl, info.apkFileName ?: "EntenCenter-release.apk") { p ->
+                _uiState.update { it.copy(downloadProgress = p) }
+            }.fold(
+                onSuccess = { file ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingApk = false,
+                            downloadedApkFile = file,
+                            statusBanner = "APK heruntergeladen. Bereit zur Installation."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingApk = false,
+                            updateError = err.localizedMessage ?: "APK-Download fehlgeschlagen."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun installDownloadedApk() {
+        val file = _uiState.value.downloadedApkFile ?: return
+        if (!updater.canRequestPackageInstalls()) {
+            runCatching { getApplication<Application>().startActivity(updater.buildInstallPermissionIntent()) }
+            _uiState.update {
+                it.copy(updateError = "Bitte 'Unbekannte Apps installieren' für EntenCenter erlauben und erneut tippen.")
+            }
+            return
+        }
+        updater.launchApkInstaller(file).onFailure { err ->
+            _uiState.update { it.copy(updateError = "Installation fehlgeschlagen: ${err.localizedMessage}") }
+        }
+    }
+
+    fun clearStatusBanner() {
+        _uiState.update { it.copy(statusBanner = null) }
+    }
+
+    fun clearNotificationsRead() {
+        _uiState.update { state ->
+            state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
+        }
+    }
+}

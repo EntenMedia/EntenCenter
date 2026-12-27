@@ -1,0 +1,6 @@
+{
+  "name": "EntenCenter",
+  "description": "Multimedia Android- und Android TV-App für NAS-Wiedergabe (Migration von EntenCenter2 mit nativem Compose-for-TV-Pfad)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">EntenCenter</string>
+    <string name="app_tagline">Multimedia für Heim-NAS &amp; TV</string>
+    <string name="cd_assistant_avatar">Enten-Assistent Avatar</string>
+    <string name="cd_app_logo">EntenCenter Logo</string>
+    <string name="cd_back">Zurück</string>
+    <string name="cd_menu">Menü</string>
+    <string name="cd_play">Abspielen</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_next">Weiter</string>
+    <string name="cd_prev">Zurückspringen</string>
+    <string name="cd_close">Schließen</string>
+    <string name="cd_settings">Einstellungen</string>
+    <string name="cd_search">Suchen</string>
+</resources>
