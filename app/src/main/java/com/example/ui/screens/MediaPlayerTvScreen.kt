@@ -20,7 +20,6 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,15 +79,21 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -97,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -104,10 +110,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.Coil
 import com.example.R
 import com.example.data.EntenMediaItem
 import com.example.data.PlayerSettings
@@ -185,6 +194,42 @@ fun MediaPlayerTvScreen(
         }
     }
 
+    val latestMediaItem by rememberUpdatedState(mediaItem)
+    val latestOnReportProgress by rememberUpdatedState(onReportProgress)
+    val latestEqPreset by rememberUpdatedState(settings.equalizerPreset)
+    val playButtonFocusRequester = remember { FocusRequester() }
+    val topScrim = remember {
+        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))
+    }
+    val bottomScrim = remember {
+        Brush.verticalGradient(
+            listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))
+        )
+    }
+
+    // Begrenzter TV-Puffer (max. 24 MB, 5 s Rückpuffer) verhindert RAM-Anstieg bei langen Sessions / Serienmarathons
+    val loadControl = remember {
+        DefaultLoadControl.Builder()
+            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 40_000,
+                /* bufferForPlaybackMs = */ 1_500,
+                /* bufferForPlaybackAfterRebufferMs = */ 3_000
+            )
+            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(5_000, false)
+            .build()
+    }
+
+    val mediaAudioAttributes = remember {
+        AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+    }
+
     // HW-bevorzugt + echtes Nextlib-FFmpeg-Extension-Fallback
     val renderersFactory = remember(settings.preferHardwareDecoder, settings.allowSoftwareFallback) {
         NextRenderersFactory(context).apply {
@@ -201,17 +246,14 @@ fun MediaPlayerTvScreen(
         }
     }
 
-    val exoPlayer = remember(mediaItem.id, renderersFactory) {
+    // Einzelne wiederverwendete ExoPlayer-Instanz pro Player-Sitzung (vermeidet Decoder-/RAM-Fragmentierung über viele Folgen)
+    val exoPlayer = remember(renderersFactory, loadControl) {
         ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(mediaAudioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-            .apply {
-                setPlaybackSpeed(settings.playbackSpeed)
-                if (!mediaItem.streamUrl.isNullOrBlank()) {
-                    setMediaItem(MediaItem.fromUri(mediaItem.streamUrl))
-                    prepare()
-                    playWhenReady = true
-                }
-            }
     }
 
     // Echter Android Audio-DSP (Equalizer + LoudnessEnhancer für Stimmen-/Nachtmodus)
@@ -268,6 +310,46 @@ fun MediaPlayerTvScreen(
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
     var didResumeProgress by remember(mediaItem.id) { mutableStateOf(false) }
 
+    var lastLoadedItem by remember { mutableStateOf<EntenMediaItem?>(null) }
+
+    // Beim Start und bei jedem Folgenwechsel: alten Stand sichern, Puffer & Bild-Cache komplett leeren, neue Folge starten
+    LaunchedEffect(exoPlayer, mediaItem.id, mediaItem.streamUrl) {
+        val previous = lastLoadedItem
+        if (previous != null && previous.id != mediaItem.id && !previous.streamUrl.isNullOrBlank()) {
+            val prevPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val prevDur = exoPlayer.duration.coerceAtLeast(0L)
+            if (prevPos > 0L) {
+                latestOnReportProgress(prevPos, prevDur, prevDur > 0L && prevPos >= (prevDur * 0.95).toLong())
+            }
+        }
+        // Puffer der vorigen Folge explizit verwerfen & Coil-RAM freigeben (kein RAM-Stau bei 4+ Stunden Serien)
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        Coil.imageLoader(context).memoryCache?.clear()
+
+        playerError = null
+        currentTracks = Tracks.EMPTY
+        didResumeProgress = false
+        positionMs = 0L
+        durationMs = 0L
+        sliderDrag = -1f
+        lastLoadedItem = mediaItem
+
+        exoPlayer.setPlaybackSpeed(settings.playbackSpeed)
+        if (!mediaItem.streamUrl.isNullOrBlank()) {
+            exoPlayer.setMediaItem(MediaItem.fromUri(mediaItem.streamUrl))
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
+        }
+    }
+
+    // Play/Pause-Button erhält beim Öffnen direkt Fokus für sofortige OK-Bedienung
+    LaunchedEffect(activeSheet) {
+        if (activeSheet == ActivePlayerSheet.NONE) {
+            runCatching { playButtonFocusRequester.requestFocus() }
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -276,8 +358,9 @@ fun MediaPlayerTvScreen(
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 positionMs = cur
                 durationMs = dur
-                if (!playing && !mediaItem.streamUrl.isNullOrBlank() && cur > 0L) {
-                    onReportProgress(cur, dur, false)
+                val active = latestMediaItem
+                if (!playing && !active.streamUrl.isNullOrBlank() && cur > 0L) {
+                    latestOnReportProgress(cur, dur, false)
                 }
             }
 
@@ -286,15 +369,16 @@ fun MediaPlayerTvScreen(
                 val dur = exoPlayer.duration.coerceAtLeast(0L)
                 positionMs = cur
                 durationMs = dur
+                val active = latestMediaItem
                 if (playbackState == Player.STATE_READY && !didResumeProgress && dur > 0L) {
                     didResumeProgress = true
-                    if (mediaItem.progressFraction in 0.01f..0.94f && cur < 5_000L) {
-                        val resumeMs = (dur * mediaItem.progressFraction).toLong()
+                    if (active.progressFraction in 0.01f..0.94f && cur < 5_000L) {
+                        val resumeMs = (dur * active.progressFraction).toLong()
                         exoPlayer.seekTo(resumeMs)
                         positionMs = resumeMs
                     }
-                } else if (playbackState == Player.STATE_ENDED && !mediaItem.streamUrl.isNullOrBlank()) {
-                    onReportProgress(dur, dur, true)
+                } else if (playbackState == Player.STATE_ENDED && !active.streamUrl.isNullOrBlank()) {
+                    latestOnReportProgress(dur, dur, true)
                 }
             }
 
@@ -311,7 +395,7 @@ fun MediaPlayerTvScreen(
             }
 
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                applyAudioPreset(settings.equalizerPreset, audioSessionId)
+                applyAudioPreset(latestEqPreset, audioSessionId)
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -320,17 +404,20 @@ fun MediaPlayerTvScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            // Letzten Stand beim Schließen/Titelwechsel sofort sichern & an NAS senden
+            // Letzten Stand beim Schließen sofort sichern & alle Puffer/DSP-Ressourcen sauber freigeben
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val finalDur = exoPlayer.duration.coerceAtLeast(0L)
-            if (!mediaItem.streamUrl.isNullOrBlank() && finalPos > 0L) {
-                onReportProgress(finalPos, finalDur, finalDur > 0L && finalPos >= (finalDur * 0.95).toLong())
+            val active = latestMediaItem
+            if (!active.streamUrl.isNullOrBlank() && finalPos > 0L) {
+                latestOnReportProgress(finalPos, finalDur, finalDur > 0L && finalPos >= (finalDur * 0.95).toLong())
             }
             runCatching { audioEqualizer?.release() }
             runCatching { loudnessEnhancer?.release() }
             audioEqualizer = null
             loudnessEnhancer = null
             exoPlayer.removeListener(listener)
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             exoPlayer.release()
         }
     }
@@ -462,17 +549,70 @@ fun MediaPlayerTvScreen(
         )
     }
 
+    fun seekBy(deltaMs: Long) {
+        val dur = exoPlayer.duration.coerceAtLeast(0L)
+        val rawTarget = (exoPlayer.currentPosition + deltaMs).coerceAtLeast(0L)
+        val target = if (dur > 0L) rawTarget.coerceAtMost(dur) else rawTarget
+        exoPlayer.seekTo(target)
+        positionMs = target
+    }
+
+    val targetResizeMode = remember(settings.aspectMode) {
+        when (settings.aspectMode) {
+            "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { keyEvent ->
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (keyEvent.nativeKeyEvent.keyCode) {
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                    android.view.KeyEvent.KEYCODE_SPACE -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                        exoPlayer.play()
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        exoPlayer.pause()
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                        seekBy(30_000L)
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                        seekBy(-30_000L)
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        playNextFromQueue()
+                        true
+                    }
+                    android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        seekBy(-30_000L)
+                        true
+                    }
+                    else -> false
+                }
+            }
     ) {
         if (!mediaItem.streamUrl.isNullOrBlank()) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
+                        keepScreenOn = true
                         player = exoPlayer
+                        resizeMode = targetResizeMode
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -481,12 +621,9 @@ fun MediaPlayerTvScreen(
                     }
                 },
                 update = { view ->
-                    playerViewRef = view
-                    view.resizeMode = when (settings.aspectMode) {
-                        "fill" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                        "zoom" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    }
+                    if (view.player !== exoPlayer) view.player = exoPlayer
+                    if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
+                    if (playerViewRef !== view) playerViewRef = view
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -505,9 +642,7 @@ fun MediaPlayerTvScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .background(
-                    Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent))
-                )
+                .background(topScrim)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -919,11 +1054,7 @@ fun MediaPlayerTvScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))
-                    )
-                )
+                .background(bottomScrim)
                 .padding(horizontal = 22.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1012,7 +1143,7 @@ fun MediaPlayerTvScreen(
                             label = "-30s",
                             contentDescription = "30 Sekunden zurück",
                             testTag = "player_rewind_button",
-                            onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 30_000L).coerceAtLeast(0L)) }
+                            onClick = { seekBy(-30_000L) }
                         )
                         Spacer(Modifier.width(70.dp))
                         CapsuleSeekButton(
@@ -1021,11 +1152,12 @@ fun MediaPlayerTvScreen(
                             label = "+30s",
                             contentDescription = "30 Sekunden vor",
                             testTag = "player_forward_button",
-                            onClick = { exoPlayer.seekTo(exoPlayer.currentPosition + 30_000L) }
+                            onClick = { seekBy(30_000L) }
                         )
                     }
 
                     var playFocused by remember { mutableStateOf(false) }
+                    val playBorderColor = if (playFocused) Color.White else palette.accent200.copy(alpha = 0.85f)
                     Box(
                         modifier = Modifier
                             .size(70.dp)
@@ -1035,15 +1167,14 @@ fun MediaPlayerTvScreen(
                                 ambientColor = palette.accent400,
                                 spotColor = palette.accent400
                             )
-                            .clip(CircleShape)
-                            .background(palette.accent400)
+                            .background(palette.accent400, CircleShape)
                             .border(
                                 width = if (playFocused) 3.5.dp else 2.dp,
-                                color = if (playFocused) Color.White else palette.accent200.copy(alpha = 0.85f),
+                                color = playBorderColor,
                                 shape = CircleShape
                             )
+                            .focusRequester(playButtonFocusRequester)
                             .onFocusChanged { playFocused = it.isFocused }
-                            .focusable()
                             .testTag("player_play_pause_button")
                             .clickable { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
                         contentAlignment = Alignment.Center
@@ -1222,9 +1353,10 @@ private fun PlayerBarPillButton(
 
 private fun formatDuration(ms: Long): String {
     val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val h = totalSec / 3600
-    val m = (totalSec % 3600) / 60
-    val s = totalSec % 60
-    return if (h > 0) String.format("%d:%02d:%02d", h, m, s)
-    else String.format("%02d:%02d", m, s)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    val mm = if (m < 10L) "0$m" else "$m"
+    val ss = if (s < 10L) "0$s" else "$s"
+    return if (h > 0L) "$h:$mm:$ss" else "$mm:$ss"
 }
