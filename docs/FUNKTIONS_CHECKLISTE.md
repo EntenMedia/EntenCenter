@@ -38,6 +38,9 @@ Stand: Kompilierbarer Dual-Pfad-Build (`compile_applet` grün). Endgültig ferti
 - [x] Schneller Fortschritts-Sync im TV-Pfad: lokales Sofort-Update + `Weiterschauen`-Sortierung nach vorn + Auto-Resume, Push an `POST /api/nas/watch-state` (`positionUpdatedAtMs`, `15 s` beim Abspielen sowie sofort bei Pause/Seek/Abschließen/Beenden -> WebSocket-Push `nas:history_updated` an Handy/Tablet) und Refresh bei `onResume()`
 - [x] NAS-Aufrufe für Handover (`/api/nas/handover`) & Watch Together (`/api/nas/watch-together/rooms`)
 - [x] Fehlerkarte mit Retry & Extern öffnen
-- [ ] Nativer TV-Bearer-Token-Login (`POST /api/nas/watch-state` und `/api/nas/catalog` verlangen auf `EntenCenter2` `requireNasAuth`; aktuell wird im nativen TV-Pfad noch ein leerer Token gesendet)
+- [x] Einmalige Datenübernahme im TV-Modus (`LegacyMigrationManager`): liest `entencenter_prefs`, entschlüsselt `entencenter_secure_vault` (`SecureVaultHelper`, AES-256-GCM) und übernimmt per einmaliger unsichtbarer WebView auf `https://app.entencenter.local/` alle wichtigen `localStorage`-Werte inkl. `entencenter_auth_session` (Token verschlüsselt gespeichert), Design-Auswahl, `AutoTheme`, `Design4`/`Design5`-Farben, `entencenter_saved_nas_profile_v1` und Sehverlauf — danach wird die WebView zerstört, alte Daten bleiben unverändert, bei Fehler erfolgt beim nächsten Start automatisch ein Neuversuch
+- [x] Migrierter Bearer-Token wird in `/api/nas/catalog` und `POST /api/nas/watch-state` mitgesendet (`EntenAppViewModel`)
+- [x] Robolectric-JVM-Tests (`LegacyMigrationRobolectricTest`) grün
+- [ ] Echtes Drüberinstallieren über eine installierte `EntenCenter2`-APK auf Android TV / Google TV testen (hier ohne Emulator/ADB nicht möglich)
 - [ ] CPU- und RAM-Messung auf echtem TV (Alt vs. Neu)
 - [ ] Endgültiger Test auf echtem Smartphone/Tablet + Android TV / Google TV & Key-Rotation-Secrets (`lineage`)

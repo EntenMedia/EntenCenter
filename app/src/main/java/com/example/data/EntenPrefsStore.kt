@@ -42,6 +42,64 @@ class EntenPrefsStore(context: Context) {
         legacyPrefs.edit().putString(KEY_LAST_LAUNCHED_APP_VERSION, version).apply()
     }
 
+    fun readSharedCertPem(): String =
+        legacyPrefs.getString(KEY_SHARED_CERT_PEM, "").orEmpty()
+
+    fun readOnboardingBuffer(): String =
+        legacyPrefs.getString(KEY_ONBOARDING_BUFFER, "").orEmpty()
+
+    fun readAllowLocalSelfSignedTls(): Boolean =
+        legacyPrefs.getBoolean(KEY_ALLOW_LOCAL_SELF_SIGNED_TLS, true)
+
+    fun readTvBackLongPressEnabled(): Boolean =
+        legacyPrefs.getBoolean(KEY_TV_BACK_LONG_PRESS_ENABLED, true)
+
+    fun readStorageConsentGranted(): Boolean =
+        legacyPrefs.getBoolean(KEY_STORAGE_CONSENT_GRANTED, false)
+
+    fun savePreferredAltPort(port: Int) {
+        if (port in 1..65535) {
+            legacyPrefs.edit().putInt(KEY_PREFERRED_ALT_PORT, port).apply()
+        }
+    }
+
+    fun saveAuthToken(
+        token: String,
+        encryptor: (String) -> String = de.entencenter.app.SecureVaultHelper::encryptString
+    ): Boolean {
+        val clean = token.trim()
+        if (clean.isEmpty()) {
+            nativeTvPrefs.edit().remove(KEY_AUTH_TOKEN_ENC).apply()
+            return true
+        }
+        val encrypted = encryptor(clean)
+        if (encrypted.isEmpty()) return false
+        nativeTvPrefs.edit().putString(KEY_AUTH_TOKEN_ENC, encrypted).apply()
+        return true
+    }
+
+    fun readAuthToken(
+        decryptor: (String?) -> String = de.entencenter.app.SecureVaultHelper::decryptString
+    ): String {
+        val raw = nativeTvPrefs.getString(KEY_AUTH_TOKEN_ENC, null) ?: return ""
+        return decryptor(raw)
+    }
+
+    fun isWebViewMigrationDone(): Boolean =
+        nativeTvPrefs.getBoolean(KEY_WEBVIEW_MIGRATION_DONE, false)
+
+    fun markWebViewMigrationDone(done: Boolean) {
+        nativeTvPrefs.edit().putBoolean(KEY_WEBVIEW_MIGRATION_DONE, done).apply()
+    }
+
+    fun saveMigratedJson(key: String, raw: String) {
+        if (raw.isBlank()) return
+        nativeTvPrefs.edit().putString(key, raw).apply()
+    }
+
+    fun readMigratedJson(key: String): String =
+        nativeTvPrefs.getString(key, "").orEmpty()
+
     fun loadPreferences(): EntenPreferences {
         val presetId = ThemePresetId.fromId(nativeTvPrefs.getString(KEY_THEME_PRESET, null))
         val designRaw = nativeTvPrefs.getString(KEY_HOME_DESIGN, null)
@@ -221,7 +279,10 @@ class EntenPrefsStore(context: Context) {
         const val KEY_MULTI_NAS_VAULT = "multi_nas_vault_v1"
         const val KEY_SAVED_SERVER_URL = "saved_server_url"
         const val KEY_PREFERRED_ALT_PORT = "preferred_alt_port"
+        const val KEY_ONBOARDING_BUFFER = "onboarding_buffer_v1"
+        const val KEY_SHARED_CERT_PEM = "shared_nas_cert_pem"
         const val KEY_ALLOW_LOCAL_SELF_SIGNED_TLS = "allow_local_self_signed_tls"
+        const val KEY_STORAGE_CONSENT_GRANTED = "device_storage_consent_granted"
         const val KEY_TV_BACK_LONG_PRESS_ENABLED = "tv_back_long_press_enabled"
         const val KEY_LAST_LAUNCHED_APP_VERSION = "last_launched_app_version_v1"
 
@@ -239,6 +300,8 @@ class EntenPrefsStore(context: Context) {
         private const val KEY_D5_ACCENT = "d5_accent"
         private const val KEY_D5_BASE = "d5_base"
         private const val KEY_ACTIVE_USER = "active_user"
+        private const val KEY_AUTH_TOKEN_ENC = "migrated_auth_token_enc_v1"
+        private const val KEY_WEBVIEW_MIGRATION_DONE = "legacy_webview_migration_done_v1"
         private const val KEY_PLAYER_HW = "player_hw"
         private const val KEY_PLAYER_SW_FALLBACK = "player_sw_fallback"
         private const val KEY_PLAYER_NIGHT_MODE = "player_night_mode"
@@ -253,6 +316,13 @@ class EntenPrefsStore(context: Context) {
         private const val KEY_PLAYER_ICONS_ONLY = "player_icons_only"
         private const val KEY_BOOKMARKS_JSON = "player_scene_bookmarks_v1"
         private const val KEY_WATCH_PROGRESS_JSON = "player_watch_progress_v1"
+
+        // Konservierte Raw-Snapshots aus der einmaligen WebView-Migration
+        const val KEY_MIGRATED_SAVED_NAS_PROFILE = "migrated_saved_nas_profile_v1"
+        const val KEY_MIGRATED_USER_PREFS_RAW = "migrated_user_prefs_raw_v1"
+        const val KEY_MIGRATED_DEVICE_ID = "migrated_device_id_v1"
+        const val KEY_MIGRATED_HERO_AUTOPLAY = "migrated_hero_slider_autoplay_v1"
+        const val KEY_MIGRATED_REPORT_JSON = "migrated_report_v1"
     }
 }
 

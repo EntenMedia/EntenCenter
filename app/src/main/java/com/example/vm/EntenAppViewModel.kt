@@ -109,6 +109,8 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
     private var watchProgressMap: Map<String, com.example.data.WatchProgressEntry> =
         prefsStore.loadWatchProgress()
 
+    private var authToken: String = prefsStore.readAuthToken()
+
     private fun applyProgressToList(items: List<EntenMediaItem>): List<EntenMediaItem> {
         if (watchProgressMap.isEmpty()) return items
         return items.map { item ->
@@ -127,6 +129,34 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         val savedUrl = prefsStore.readSavedServerUrl()
         if (savedUrl.isNotBlank()) {
             connectAndSyncNas(savedUrl)
+        }
+    }
+
+    fun reloadAfterMigration(report: com.example.data.MigrationReport) {
+        watchProgressMap = prefsStore.loadWatchProgress()
+        authToken = prefsStore.readAuthToken()
+        val migratedUrl = prefsStore.readSavedServerUrl()
+        val migratedUser = prefsStore.readActiveUserLabel()
+        val migratedPrefs = prefsStore.loadPreferences()
+        _uiState.update { state ->
+            state.copy(
+                preferences = migratedPrefs,
+                nasStatus = state.nasStatus.copy(
+                    serverUrl = migratedUrl,
+                    activeUser = migratedUser,
+                    isDemoMode = migratedUrl.isBlank()
+                ),
+                hasLegacyVault = prefsStore.readHasLegacyVault(),
+                mediaItems = applyProgressToList(state.mediaItems),
+                statusBanner = if (report.succeeded && report.migratedItems.isNotEmpty()) {
+                    "Daten aus EntenCenter2 übernommen (${report.migratedItems.size} Bereiche)."
+                } else {
+                    state.statusBanner
+                }
+            )
+        }
+        if (migratedUrl.isNotBlank()) {
+            connectAndSyncNas(migratedUrl)
         }
     }
 
@@ -272,9 +302,10 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
             return
         }
         viewModelScope.launch {
+            val tokenSnapshot = authToken
             val (health, catalog) = coroutineScope {
                 val healthDeferred = async { nasClient.pingHealth(cleanUrl) }
-                val catalogDeferred = async { nasClient.fetchCatalog(cleanUrl) }
+                val catalogDeferred = async { nasClient.fetchCatalog(cleanUrl, tokenSnapshot) }
                 healthDeferred.await() to catalogDeferred.await().getOrNull()
             }
             health.fold(
@@ -652,13 +683,14 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
 
         // Sofortiges Push an EntenCenter2-NAS (/api/nas/watch-state -> WebSocket-Push an Handy/Tablet)
         val serverUrl = _uiState.value.nasStatus.serverUrl
+        val tokenSnapshot = authToken
         if (serverUrl.isNotBlank()) {
             viewModelScope.launch {
                 val watchedSeconds = safePosMs / 1000L
                 val watchedMinutes = (watchedSeconds / 60L).toInt()
                 nasClient.syncWatchState(
                     baseUrl = serverUrl,
-                    authToken = "",
+                    authToken = tokenSnapshot,
                     mediaId = item.id,
                     watchedMinutes = watchedMinutes,
                     watchedSeconds = watchedSeconds,
@@ -672,8 +704,9 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
     fun refreshWatchStateOnResume() {
         val serverUrl = _uiState.value.nasStatus.serverUrl
         if (serverUrl.isBlank()) return
+        val tokenSnapshot = authToken
         viewModelScope.launch {
-            val catalog = nasClient.fetchCatalog(serverUrl).getOrNull() ?: return@launch
+            val catalog = nasClient.fetchCatalog(serverUrl, tokenSnapshot).getOrNull() ?: return@launch
             if (catalog.isEmpty()) return@launch
             // Server-Fortschritt übernehmen, sofern vorhanden (Cross-Device-Sync Handy -> TV)
             val merged = catalog.map { srv ->

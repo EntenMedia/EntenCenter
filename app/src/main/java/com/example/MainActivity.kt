@@ -39,7 +39,9 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.EntenPrefsStore
 import com.example.data.EntenRoute
+import com.example.data.LegacyMigrationManager
 import com.example.data.configureAppCheck
 import com.example.ui.components.EntenSidebar
 import com.example.ui.components.EntenTopHeader
@@ -108,7 +110,19 @@ class MainActivity : ComponentActivity() {
                 .build()
         }
 
-        // Android TV & Google TV: reiner nativer Compose-Pfad ohne WebView im Hintergrund
+        // Android TV & Google TV: reiner nativer Compose-Pfad
+        // Datenübernahme aus EntenCenter2: SharedPrefs + Tresor sofort nativ, WebView einmalig unsichtbar & danach zerstört
+        val migrationPrefs = EntenPrefsStore(appCtx)
+        val migrationManager = LegacyMigrationManager(appCtx, migrationPrefs)
+        val nativeReport = migrationManager.migrateNativeSources()
+        if (!migrationPrefs.isWebViewMigrationDone()) {
+            migrationManager.runOneTimeWebViewMigration { webReport ->
+                viewModel.reloadAfterMigration(webReport)
+            }
+        } else if (nativeReport.migratedItems.any { it.contains("Fallback-NAS-URL") }) {
+            viewModel.reloadAfterMigration(nativeReport)
+        }
+
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 

@@ -1,0 +1,243 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.EntenPrefsStore
+import com.example.data.LegacyMigrationManager
+import com.example.ui.theme.AutoThemeDayTarget
+import com.example.ui.theme.AutoThemeMode
+import com.example.ui.theme.HomeDesignId
+import com.example.ui.theme.ThemePresetId
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class LegacyMigrationRobolectricTest {
+
+    private val fakeEncrypt: (String) -> String = { "enc:test:$it" }
+    private val fakeDecrypt: (String?) -> String = { raw ->
+        raw?.removePrefix("enc:test:").orEmpty()
+    }
+
+    @Test
+    fun `update over EntenCenter2 migrates prefs vault and webview data without deleting old keys`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Alten Zustand von EntenCenter2 simulieren
+        val legacyPrefs = ctx.getSharedPreferences(EntenPrefsStore.PREFS_NAME, Context.MODE_PRIVATE)
+        legacyPrefs.edit()
+            .putString(EntenPrefsStore.KEY_SAVED_SERVER_URL, "http://192.168.178.55:3000")
+            .putInt(EntenPrefsStore.KEY_PREFERRED_ALT_PORT, 3443)
+            .putBoolean(EntenPrefsStore.KEY_ALLOW_LOCAL_SELF_SIGNED_TLS, false)
+            .putBoolean(EntenPrefsStore.KEY_TV_BACK_LONG_PRESS_ENABLED, false)
+            .putString(EntenPrefsStore.KEY_SHARED_CERT_PEM, "-----BEGIN CERT-----\nABC\n-----END CERT-----")
+            .putString(EntenPrefsStore.KEY_LAST_LAUNCHED_APP_VERSION, "2.4.1")
+            .commit()
+
+        val vaultJson = JSONObject()
+            .put(
+                "entries",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "nas-1")
+                        .put("host", "192.168.178.55")
+                        .put("port", "3000")
+                        .put("useTls", false)
+                )
+            )
+            .toString()
+
+        val store = EntenPrefsStore(ctx)
+        val manager = LegacyMigrationManager(
+            context = ctx,
+            prefsStore = store,
+            encryptor = fakeEncrypt,
+            vaultLoader = { vaultJson }
+        )
+
+        // 2. Native Quellen migrieren
+        val nativeReport = manager.migrateNativeSources()
+        assertTrue(nativeReport.succeeded)
+        assertTrue(nativeReport.migratedItems.any { it.contains("NAS-Server-URL") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("1 Einträge") })
+
+        // 3. Einmalige WebView-localStorage-Payload simulieren
+        val webPayload = JSONObject()
+            .put(
+                "entencenter_auth_session",
+                JSONObject()
+                    .put("token", "nas-live-token-xyz")
+                    .put(
+                        "user",
+                        JSONObject()
+                            .put("username", "moa")
+                            .put("displayName", "Marc")
+                    )
+                    .toString()
+            )
+            .put(
+                "entencenter_user_preferences",
+                JSONObject()
+                    .put("theme", "cinema-amber")
+                    .put("tvTheme", "nordic-cyan")
+                    .put("tvBackLongPressMode", "fast")
+                    .put(
+                        "design4Colors",
+                        JSONObject()
+                            .put("accentColor", "#FFAA00")
+                            .put("baseColor", "#111827")
+                    )
+                    .put(
+                        "autoTheme",
+                        JSONObject()
+                            .put("mode", "time")
+                            .put("dayTarget", "light")
+                            .put("nightTarget", "emerald-vault")
+                            .put("dayStartTime", "08:00")
+                            .put("nightStartTime", "20:00")
+                    )
+                    .toString()
+            )
+            .put(
+                "entencenter_early_theme_cache_v1",
+                JSONObject()
+                    .put("theme", "nordic-cyan")
+                    .put("designVariant", "design4")
+                    .toString()
+            )
+            .put(
+                "entencenter_design5_early_cache_v1",
+                JSONObject()
+                    .put("active", true)
+                    .put(
+                        "customPalette",
+                        JSONObject()
+                            .put("accent", "#38BDF8")
+                            .put("background", "#081226")
+                    )
+                    .toString()
+            )
+            .put(
+                "entencenter_bridge_watch_history_v1",
+                JSONArray().put(
+                    JSONObject()
+                        .put("mediaId", "movie-42")
+                        .put("watchedSeconds", 900)
+                        .put("durationMinutes", 60)
+                        .put("positionUpdatedAtMs", 1735000000000L)
+                        .put("completed", false)
+                ).toString()
+            )
+            .put(
+                "entencenter_multi_nas_vault_v1",
+                """{"secrets":{"k1":{"v":1,"alg":"AES-GCM-256","iv":"aa","ct":"bb"}}}"""
+            )
+            .put(
+                "__indexedDbNames",
+                JSONArray().put("entencenter_offline_db").put("entencenter_catalog_db")
+            )
+
+        val webReport = manager.applyWebStoragePayload(webPayload)
+        assertTrue(webReport.succeeded)
+        assertTrue(store.isWebViewMigrationDone())
+
+        // 4. Prüfen: Alle Werte korrekt nativ übernommen
+        assertEquals("http://192.168.178.55:3000", store.readSavedServerUrl())
+        assertEquals("Marc", store.readActiveUserLabel())
+        assertEquals("nas-live-token-xyz", store.readAuthToken(fakeDecrypt))
+
+        val loadedPrefs = store.loadPreferences()
+        assertEquals(ThemePresetId.NORDIC_CYAN, loadedPrefs.themePreset)
+        assertEquals(HomeDesignId.DESIGN_5, loadedPrefs.homeDesign)
+        assertEquals("#FFAA00", loadedPrefs.design4Colors.accentHex)
+        assertEquals("#111827", loadedPrefs.design4Colors.baseHex)
+        assertEquals("#38BDF8", loadedPrefs.design5AccentHex)
+        assertEquals("#081226", loadedPrefs.design5BaseHex)
+        assertEquals(AutoThemeMode.TIME, loadedPrefs.autoTheme.mode)
+        assertEquals(AutoThemeDayTarget.LIGHT, loadedPrefs.autoTheme.dayTarget)
+        assertEquals(ThemePresetId.EMERALD_VAULT, loadedPrefs.autoTheme.nightTarget)
+        assertEquals("08:00", loadedPrefs.autoTheme.dayStartTime)
+        assertEquals("20:00", loadedPrefs.autoTheme.nightStartTime)
+        assertTrue(loadedPrefs.tvBackLongPressEnabled)
+        assertFalse(loadedPrefs.allowLocalSelfSignedTls)
+
+        val progress = store.loadWatchProgress()["movie-42"]
+        assertEquals(0.25f, progress?.positionFraction ?: 0f, 0.01f)
+        assertEquals(900_000L, progress?.positionMs)
+
+        // 5. Ehrliche Meldung zu nicht migrierbaren WebCrypto-/IndexedDB-Werten
+        assertTrue(webReport.unmigratableItems.any { it.contains("entencenter_web_keystore_db") })
+        assertTrue(webReport.unmigratableItems.any { it.contains("entencenter_offline_db") })
+
+        // 6. Alte Daten wurden NICHT gelöscht
+        assertEquals("http://192.168.178.55:3000", legacyPrefs.getString(EntenPrefsStore.KEY_SAVED_SERVER_URL, null))
+        assertEquals(3443, legacyPrefs.getInt(EntenPrefsStore.KEY_PREFERRED_ALT_PORT, 0))
+        assertEquals("2.4.1", legacyPrefs.getString(EntenPrefsStore.KEY_LAST_LAUNCHED_APP_VERSION, null))
+        assertTrue(legacyPrefs.getString(EntenPrefsStore.KEY_SHARED_CERT_PEM, "").orEmpty().contains("CERT"))
+    }
+
+    @Test
+    fun `failed webview migration keeps done flag false so next launch retries`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = EntenPrefsStore(ctx)
+        store.markWebViewMigrationDone(false)
+
+        val manager = LegacyMigrationManager(
+            context = ctx,
+            prefsStore = store,
+            encryptor = { "" }, // simuliert Keystore-Fehler beim Speichern des Tokens
+            vaultLoader = { "" }
+        )
+
+        val payload = JSONObject().put(
+            "entencenter_auth_session",
+            JSONObject()
+                .put("token", "secret-token")
+                .put("user", JSONObject().put("username", "moa"))
+                .toString()
+        )
+
+        val report = manager.applyWebStoragePayload(payload)
+        assertFalse(report.succeeded)
+        assertFalse(store.isWebViewMigrationDone())
+    }
+
+    @Test
+    fun `fallback server url recovered from vault when legacy prefs url is blank`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val legacyPrefs = ctx.getSharedPreferences(EntenPrefsStore.PREFS_NAME, Context.MODE_PRIVATE)
+        legacyPrefs.edit().clear().commit()
+
+        val vaultJson = JSONObject()
+            .put(
+                "entries",
+                JSONArray().put(
+                    JSONObject()
+                        .put("host", "nas.home.local")
+                        .put("port", "3443")
+                        .put("useTls", true)
+                )
+            )
+            .toString()
+
+        val store = EntenPrefsStore(ctx)
+        val manager = LegacyMigrationManager(
+            context = ctx,
+            prefsStore = store,
+            encryptor = fakeEncrypt,
+            vaultLoader = { vaultJson }
+        )
+
+        val report = manager.migrateNativeSources()
+        assertTrue(report.succeeded)
+        assertEquals("https://nas.home.local:3443", store.readSavedServerUrl())
+    }
+}
