@@ -31,9 +31,19 @@ interface FirebaseAuthBundle {
 
 let firebaseAuthBundlePromise: Promise<FirebaseAuthBundle> | null = null;
 
+const firebaseConfigModules = import.meta.glob<{ default: Record<string, unknown> }>(
+  '../../firebase-applet-config.json'
+);
+
 async function getFirebaseAuthBundle(): Promise<FirebaseAuthBundle> {
   if (!firebaseAuthBundlePromise) {
     firebaseAuthBundlePromise = (async () => {
+      const configLoader = firebaseConfigModules['../../firebase-applet-config.json'];
+      if (!configLoader) {
+        throw new Error(
+          'Firebase-Web-Konfiguration (web/firebase-applet-config.json) fehlt für Google-Drive-Backup.'
+        );
+      }
       const [
         { initializeApp, getApps, getApp },
         authMod,
@@ -41,7 +51,7 @@ async function getFirebaseAuthBundle(): Promise<FirebaseAuthBundle> {
       ] = await Promise.all([
         import('firebase/app'),
         import('firebase/auth'),
-        import('../../firebase-applet-config.json'),
+        configLoader(),
       ]);
       const firebaseApp = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
       const auth = authMod.getAuth(firebaseApp);

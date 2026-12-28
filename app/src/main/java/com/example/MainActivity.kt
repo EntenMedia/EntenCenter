@@ -164,6 +164,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         // Bild-Cache bei Speicherknappheit oder Hintergrund sofort freigeben (TV-RAM-Anforderung)
@@ -206,7 +207,7 @@ private fun EntenCenterRootShell(
     }
 
     if (state.isPlayerOpen && state.activePlaybackItem != null) {
-        val active = state.activePlaybackItem!!
+        val active = state.activePlaybackItem
         MediaPlayerTvScreen(
             mediaItem = active,
             queueItems = state.mediaItems,

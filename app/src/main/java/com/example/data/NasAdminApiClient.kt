@@ -79,7 +79,7 @@ class NasAdminApiClient {
 
     // --- Kalender-Erweiterungen ---
     suspend fun refreshCalendarInternet(baseUrl: String, authToken: String): Result<Unit> =
-        executeJson(baseUrl, authToken, "POST", "/api/nas/calendar/refresh").map { Unit }
+        executeJson(baseUrl, authToken, "POST", "/api/nas/calendar/refresh").map { }
 
     suspend fun searchCalendarSeries(
         baseUrl: String,
@@ -138,12 +138,12 @@ class NasAdminApiClient {
         if (provider.isNotBlank()) payload.put("provider", provider.trim())
         if (genre.isNotBlank()) payload.put("genre", genre.trim())
         if (synopsis.isNotBlank()) payload.put("synopsis", synopsis.trim())
-        return executeJson(baseUrl, authToken, "POST", "/api/nas/calendar/manual-series", payload).map { Unit }
+        return executeJson(baseUrl, authToken, "POST", "/api/nas/calendar/manual-series", payload).map { }
     }
 
     suspend fun deleteManualCalendarSeries(baseUrl: String, authToken: String, id: String): Result<Unit> {
         val encoded = URLEncoder.encode(id, "UTF-8")
-        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/calendar/manual-series/$encoded").map { Unit }
+        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/calendar/manual-series/$encoded").map { }
     }
 
     // --- Smart-Home-Admin-Erweiterungen ---
@@ -166,7 +166,7 @@ class NasAdminApiClient {
             .put("deviceName", deviceName.trim())
             .put("roomName", roomName.trim())
             .put("alexaInvocationName", alexaInvocationName.trim())
-    ).map { Unit }
+    ).map { }
 
     suspend fun fetchSmartHomeToken(baseUrl: String, authToken: String): Result<String> =
         executeJson(baseUrl, authToken, "GET", "/api/nas/smarthome/token").map { body ->
@@ -209,12 +209,12 @@ class NasAdminApiClient {
         return executeJson(
             baseUrl, authToken, "PATCH", "/api/nas/admin/error-reports/$enc",
             JSONObject().put("status", status)
-        ).map { Unit }
+        ).map { }
     }
 
     suspend fun deleteErrorReport(baseUrl: String, authToken: String, id: String): Result<Unit> {
         val enc = URLEncoder.encode(id, "UTF-8")
-        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/admin/error-reports/$enc").map { Unit }
+        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/admin/error-reports/$enc").map { }
     }
 
     // --- Admin: Enten-Assistent Avatar ---
@@ -228,7 +228,7 @@ class NasAdminApiClient {
                 if (dataUrlOrNull.isNullOrBlank()) put("avatarUrl", JSONObject.NULL)
                 else put("avatarUrl", dataUrlOrNull.trim())
             }
-        ).map { Unit }
+        ).map { }
 
     // --- Admin: NAS-Inhalte & Bibliothek ---
     suspend fun fetchAdminLibrary(baseUrl: String, authToken: String): Result<List<AdminLibraryItem>> =
@@ -278,12 +278,12 @@ class NasAdminApiClient {
                 .put("fsk", item.fsk)
                 .put("synopsis", item.synopsis.trim())
                 .put("nasPath", item.nasPath.trim())
-        ).map { Unit }
+        ).map { }
     }
 
     suspend fun deleteAdminLibraryItem(baseUrl: String, authToken: String, id: String): Result<Unit> {
         val enc = URLEncoder.encode(id, "UTF-8")
-        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/admin/library/$enc").map { Unit }
+        return executeJson(baseUrl, authToken, "DELETE", "/api/nas/admin/library/$enc").map { }
     }
 
     // --- Admin: Profile & FSK ---
@@ -306,7 +306,7 @@ class NasAdminApiClient {
             .put("password", password)
             .put("role", if (role == "admin") "admin" else "family")
             .put("fskLimit", fskLimit)
-    ).map { Unit }
+    ).map { }
 
     // --- Generische JSON-Helfer für Konfigurationsbereiche (verlieren keine unbekannten Felder) ---
     suspend fun getJson(baseUrl: String, authToken: String, path: String): Result<JSONObject> =

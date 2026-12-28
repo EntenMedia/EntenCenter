@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
@@ -54,7 +55,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
-import androidx.compose.material.icons.rounded.ListAlt
 import androidx.compose.material.icons.rounded.Nightlight
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
@@ -362,6 +362,7 @@ fun MediaPlayerTvScreen(
 
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
 
+            @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
                 pendingPressureRecycle = true
                 scope.launch {
@@ -389,7 +390,7 @@ fun MediaPlayerTvScreen(
         if (isEpisodeSwitch) {
             val prevPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val prevDur = exoPlayer.duration.coerceAtLeast(0L)
-            if (!previous!!.streamUrl.isNullOrBlank() && prevPos > 0L) {
+            if (!previous.streamUrl.isNullOrBlank() && prevPos > 0L) {
                 latestOnReportProgress(prevPos, prevDur, prevDur > 0L && prevPos >= (prevDur * 0.95).toLong())
             }
             val nextEpCount = hygieneStats.episodesSinceRecycle + 1
@@ -675,7 +676,7 @@ fun MediaPlayerTvScreen(
     val optionTools = remember(sleepRemainingSec, bookmarks.size, queueItems.size, settings.equalizerPreset, hygieneStats) {
         listOf(
             PlayerOptionTool("equalizer", "Stimmen & Equalizer", "Aktiv: ${settings.equalizerPreset}", Icons.Rounded.GraphicEq),
-            PlayerOptionTool("chapters", "Kapitel & Marken", "${bookmarks.size} gespeichert", Icons.Rounded.ListAlt),
+            PlayerOptionTool("chapters", "Kapitel & Marken", "${bookmarks.size} gespeichert", Icons.AutoMirrored.Rounded.ListAlt),
             PlayerOptionTool("bookmark", "Szene merken", "Aktuelle Position sichern", Icons.Rounded.BookmarkAdd),
             PlayerOptionTool("handover", "Weiterführen", "Übergabe an NAS/Geräte", Icons.Rounded.Devices),
             PlayerOptionTool("watch_together", "Watch Together", "Raum auf NAS starten", Icons.Rounded.Group),
