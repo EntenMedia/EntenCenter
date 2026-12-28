@@ -15,13 +15,14 @@ jobs:
 
     steps:
       - name: Repository auschecken
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Java 17 einrichten
-        uses: actions/setup-java@v4
+      - name: Java 21 einrichten
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+          problem-matcher: true
 
       - name: Android Build-Tools einrichten
         run: |
@@ -81,12 +82,29 @@ jobs:
             echo "Hinweis: DEBUG_KEYSTORE_BASE64 ist nicht gesetzt — temporärer Debug-Schlüssel erzeugt (Signatur ändert sich zwischen Builds)."
           fi
 
+      - name: Firebase-Konfiguration (google-services.json) bereitstellen
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -f app/google-services.json ]; then
+            echo "app/google-services.json ist im Repository vorhanden."
+            echo "CREATED_GOOGLE_SERVICES_JSON=false" >> "$GITHUB_ENV"
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            echo "app/google-services.json aus GitHub Secret GOOGLE_SERVICES_JSON_BASE64 geladen."
+            echo "CREATED_GOOGLE_SERVICES_JSON=true" >> "$GITHUB_ENV"
+          else
+            echo "::notice::app/google-services.json fehlt — Firebase AI Logic ist in dieser CI-APK deaktiviert. Für vollständige Builds das Secret GOOGLE_SERVICES_JSON_BASE64 hinterlegen."
+            echo "CREATED_GOOGLE_SERVICES_JSON=false" >> "$GITHUB_ENV"
+          fi
+
       - name: Unit-Tests (JVM / Robolectric) ausführen
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
       - name: Test-Ergebnisse als Artefakt hochladen
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: unit-test-reports
           path: app/build/test-results/testDebugUnitTest/
@@ -97,7 +115,7 @@ jobs:
         run: ./gradlew :app:assembleDebug --no-daemon
 
       - name: Test-Debug-APK als Artefakt hochladen
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: EntenCenter-debug-apk
           path: app/build/outputs/apk/debug/*.apk
@@ -161,9 +179,13 @@ jobs:
           echo "HAS_RELEASE_APK=true" >> "$GITHUB_ENV"
           echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
 
-      - name: Temporären Debug-Schlüssel aufräumen
+      - name: Temporäre Schlüssel und Konfigurationsdateien aufräumen
         if: always()
-        run: rm -f debug.keystore
+        run: |
+          rm -f debug.keystore
+          if [ "${CREATED_GOOGLE_SERVICES_JSON:-false}" = "true" ]; then
+            rm -f app/google-services.json
+          fi
 
       - name: Reguläres GitHub Release (OHNE Prerelease) bereitstellen
         if: env.HAS_RELEASE_APK == 'true'
