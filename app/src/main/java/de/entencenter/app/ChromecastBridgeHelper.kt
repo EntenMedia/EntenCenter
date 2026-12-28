@@ -218,11 +218,11 @@ class ChromecastBridgeHelper(private val appContext: Context) {
                                 val host = resolved?.host?.hostAddress
                                 val port = if ((resolved?.port ?: 0) > 0) resolved!!.port else 8009
                                 if (!host.isNullOrBlank()) {
-                                    val attrs = try { resolved?.attributes } catch (_: Exception) { null }
+                                    val attrs = try { resolved.attributes } catch (_: Exception) { null }
                                     val fn = attrs?.get("fn")?.let { String(it, Charsets.UTF_8).trim() }
                                     val md = attrs?.get("md")?.let { String(it, Charsets.UTF_8).trim() }
                                     val castId = attrs?.get("id")?.let { String(it, Charsets.UTF_8).trim() }
-                                    val svcName = resolved?.serviceName?.trim()
+                                    val svcName = resolved.serviceName?.trim()
                                     upsertDiscoveredDevice(
                                         host = host,
                                         port = port,

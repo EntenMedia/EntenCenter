@@ -686,6 +686,7 @@ class LegacyMigrationManager(
                     visibility = View.GONE
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    @Suppress("DEPRECATION")
                     settings.databaseEnabled = true
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(

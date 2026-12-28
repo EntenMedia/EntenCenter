@@ -133,7 +133,6 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import de.entencenter.app.widget.EntenWidgetStore
 
-@OptIn(androidx.media3.common.util.UnstableApi::class)
 class PhoneTabletWebActivity : ComponentActivity() {
 
     companion object {
@@ -526,8 +525,12 @@ class PhoneTabletWebActivity : ComponentActivity() {
         tvBackLongPressEnabled = prefs().getBoolean(KEY_TV_BACK_LONG_PRESS_ENABLED, false)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.parseColor("#030818")
-        window.navigationBarColor = Color.parseColor("#030818")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.parseColor("#030818")
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = Color.parseColor("#030818")
+        }
         WindowInsetsControllerCompat(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -661,6 +664,7 @@ class PhoneTabletWebActivity : ComponentActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            @Suppress("DEPRECATION")
             databaseEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
             mediaPlaybackRequiresUserGesture = false
@@ -1542,7 +1546,12 @@ class PhoneTabletWebActivity : ComponentActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        @Suppress("DEPRECATION")
+        val shouldTrim =
+            level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (shouldTrim) {
+            @Suppress("DEPRECATION")
             val clearWebCache =
                 level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
                     level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
@@ -2098,7 +2107,7 @@ class PhoneTabletWebActivity : ComponentActivity() {
                     for (trackIdx in 0 until group.length) {
                         val fmt = group.getTrackFormat(trackIdx)
                         val langName = fmt.language?.takeIf { it.isNotBlank() }?.let {
-                            runCatching { Locale(it).displayLanguage }.getOrDefault(it)
+                            runCatching { Locale.forLanguageTag(it).displayLanguage }.getOrDefault(it)
                         }
                         val label = fmt.label?.takeIf { it.isNotBlank() }
                             ?: langName
@@ -2116,7 +2125,7 @@ class PhoneTabletWebActivity : ComponentActivity() {
                     for (trackIdx in 0 until group.length) {
                         val fmt = group.getTrackFormat(trackIdx)
                         val langName = fmt.language?.takeIf { it.isNotBlank() }?.let {
-                            runCatching { Locale(it).displayLanguage }.getOrDefault(it)
+                            runCatching { Locale.forLanguageTag(it).displayLanguage }.getOrDefault(it)
                         }
                         val label = fmt.label?.takeIf { it.isNotBlank() }
                             ?: langName

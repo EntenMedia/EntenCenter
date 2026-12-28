@@ -46,6 +46,31 @@ export default defineConfig(() => {
                 test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
                 priority: 20,
               },
+              {
+                name: 'vendor-misc',
+                test: /[\\/]node_modules[\\/](?!mp4box[\\/]|qrcode[\\/])/,
+                priority: 15,
+              },
+              {
+                name: 'view-library',
+                test: /[\\/]src[\\/]components[\\/]MediaLibraryView\.tsx$/,
+                priority: 12,
+              },
+              {
+                name: 'lib-nas',
+                test: /[\\/]src[\\/]lib[\\/](nasClient|fritzSessionHelper|userDatabaseSync|savedNasProfileStore|secureCredentialVault|networkRetry|preRestoreSnapshot)\.ts$/,
+                priority: 11,
+              },
+              {
+                name: 'lib-media',
+                test: /[\\/]src[\\/]lib[\\/](internetMediaService|tmdbSecondaryMetadataFetcher|contentThemeAnalyzer|mediaGrouping|photoAlbums|audioEqualizer|mp4MseFallback|chromecast|musicLibrary|musicMix|coverImageCache|playerBottomBarMeta|watchTogetherClient|watchTrendStats|localLearning)\.ts$/,
+                priority: 10,
+              },
+              {
+                name: 'lib-ui',
+                test: /[\\/]src[\\/]lib[\\/](?!googleDriveBackup\.ts$)(?!.*\.test\.ts$).+\.ts$/,
+                priority: 9,
+              },
             ],
           },
         },

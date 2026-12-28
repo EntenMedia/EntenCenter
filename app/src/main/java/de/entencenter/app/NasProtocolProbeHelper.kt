@@ -566,7 +566,7 @@ object NasProtocolProbeHelper {
         }
         val fritzDetected = probe?.optBoolean("detected", false) == true
         val fritzUsers = LinkedHashSet<String>()
-        if (fritzDetected && probe != null) {
+        if (fritzDetected) {
             val lastUser = probe.optString("lastUser", "").trim()
             if (lastUser.isNotEmpty()) fritzUsers.add(lastUser)
             val arr = probe.optJSONArray("users")
