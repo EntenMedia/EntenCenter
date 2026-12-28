@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -46,6 +48,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircleOutline
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Devices
@@ -116,11 +119,12 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import coil.Coil
 import com.example.R
 import com.example.data.EntenMediaItem
 import com.example.data.PlayerSettings
 import com.example.data.SceneBookmark
+import com.example.data.TvHygieneStats
+import com.example.data.TvPlayerCacheHygieneManager
 import com.example.ui.components.EntenPrimaryButton
 import com.example.ui.components.EntenSecondaryButton
 import com.example.ui.components.MediaArtwork
@@ -207,10 +211,24 @@ fun MediaPlayerTvScreen(
         )
     }
 
-    // Begrenzter TV-Puffer (max. 24 MB, 5 s Rückpuffer) verhindert RAM-Anstieg bei langen Sessions / Serienmarathons
-    val loadControl = remember {
+    // Begrenzter TV-Puffer (max. 24 MB, 5 s Rückpuffer) + geteilte Allocator-Referenz für aktives Segment-Trimming
+    val hygieneManager = remember(context) { TvPlayerCacheHygieneManager(context.applicationContext) }
+    val bufferAllocator = remember { DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE) }
+    var playerGeneration by remember { mutableIntStateOf(0) }
+    var pendingPressureRecycle by remember { mutableStateOf(false) }
+    var hygieneStats by remember {
+        mutableStateOf(
+            TvHygieneStats(
+                sessionStartedMs = System.currentTimeMillis(),
+                lastCleanupAtMs = System.currentTimeMillis(),
+                lastHeapPercent = hygieneManager.captureSnapshot(null).heapPercent
+            )
+        )
+    }
+
+    val loadControl = remember(bufferAllocator) {
         DefaultLoadControl.Builder()
-            .setAllocator(DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE))
+            .setAllocator(bufferAllocator)
             .setBufferDurationsMs(
                 /* minBufferMs = */ 15_000,
                 /* maxBufferMs = */ 40_000,
@@ -246,8 +264,8 @@ fun MediaPlayerTvScreen(
         }
     }
 
-    // Einzelne wiederverwendete ExoPlayer-Instanz pro Player-Sitzung (vermeidet Decoder-/RAM-Fragmentierung über viele Folgen)
-    val exoPlayer = remember(renderersFactory, loadControl) {
+    // Kontrolliert wiederverwendete ExoPlayer-Instanz: wird beim Folgenwechsel nach N Folgen / 2,5 h / Speicherdruck neu aufgebaut
+    val exoPlayer = remember(renderersFactory, loadControl, playerGeneration) {
         ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(mediaAudioAttributes, true)
@@ -259,6 +277,13 @@ fun MediaPlayerTvScreen(
     // Echter Android Audio-DSP (Equalizer + LoudnessEnhancer für Stimmen-/Nachtmodus)
     var audioEqualizer by remember { mutableStateOf<Equalizer?>(null) }
     var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
+
+    fun releaseAudioDsp() {
+        runCatching { audioEqualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
+        audioEqualizer = null
+        loudnessEnhancer = null
+    }
 
     fun applyAudioPreset(preset: String, sessionId: Int) {
         if (sessionId <= 0) return
@@ -312,20 +337,104 @@ fun MediaPlayerTvScreen(
 
     var lastLoadedItem by remember { mutableStateOf<EntenMediaItem?>(null) }
 
-    // Beim Start und bei jedem Folgenwechsel: alten Stand sichern, Puffer & Bild-Cache komplett leeren, neue Folge starten
-    LaunchedEffect(exoPlayer, mediaItem.id, mediaItem.streamUrl) {
-        val previous = lastLoadedItem
-        if (previous != null && previous.id != mediaItem.id && !previous.streamUrl.isNullOrBlank()) {
-            val prevPos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val prevDur = exoPlayer.duration.coerceAtLeast(0L)
-            if (prevPos > 0L) {
-                latestOnReportProgress(prevPos, prevDur, prevDur > 0L && prevPos >= (prevDur * 0.95).toLong())
+    // System-Speicherdruck-Listener: trimmt sofort Allokator & Bild-Cache und plant Decoder-Reset für den nächsten Folgenwechsel
+    DisposableEffect(context, bufferAllocator) {
+        val appCtx = context.applicationContext
+        val memCallback = object : ComponentCallbacks2 {
+            @Suppress("DEPRECATION")
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+                    scope.launch {
+                        val freed = hygieneManager.performSoftCleanup(bufferAllocator, clearTempFiles = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                        val snap = hygieneManager.captureSnapshot(bufferAllocator)
+                        hygieneStats = hygieneStats.copy(
+                            cleanupCount = hygieneStats.cleanupCount + 1,
+                            lastCleanupAtMs = System.currentTimeMillis(),
+                            lastFreedBytesEstimate = freed,
+                            lastHeapPercent = snap.heapPercent
+                        )
+                        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || TvPlayerCacheHygieneManager.isMemoryPressureHigh(snap.heapUsageRatio, snap.systemLowMemory)) {
+                            pendingPressureRecycle = true
+                        }
+                    }
+                }
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            override fun onLowMemory() {
+                pendingPressureRecycle = true
+                scope.launch {
+                    val freed = hygieneManager.performSoftCleanup(bufferAllocator, clearTempFiles = true)
+                    val snap = hygieneManager.captureSnapshot(bufferAllocator)
+                    hygieneStats = hygieneStats.copy(
+                        cleanupCount = hygieneStats.cleanupCount + 1,
+                        lastCleanupAtMs = System.currentTimeMillis(),
+                        lastFreedBytesEstimate = freed,
+                        lastHeapPercent = snap.heapPercent
+                    )
+                }
             }
         }
-        // Puffer der vorigen Folge explizit verwerfen & Coil-RAM freigeben (kein RAM-Stau bei 4+ Stunden Serien)
+        appCtx.registerComponentCallbacks(memCallback)
+        onDispose {
+            runCatching { appCtx.unregisterComponentCallbacks(memCallback) }
+        }
+    }
+
+    // Beim Start und bei jedem Folgenwechsel: alten Stand sichern, DSP/Puffer/Cache bereinigen, ggf. ExoPlayer komplett neu aufbauen
+    LaunchedEffect(exoPlayer, mediaItem.id, mediaItem.streamUrl) {
+        val previous = lastLoadedItem
+        val isEpisodeSwitch = previous != null && previous.id != mediaItem.id
+        if (isEpisodeSwitch) {
+            val prevPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val prevDur = exoPlayer.duration.coerceAtLeast(0L)
+            if (!previous!!.streamUrl.isNullOrBlank() && prevPos > 0L) {
+                latestOnReportProgress(prevPos, prevDur, prevDur > 0L && prevPos >= (prevDur * 0.95).toLong())
+            }
+            val nextEpCount = hygieneStats.episodesSinceRecycle + 1
+            val snap = hygieneManager.captureSnapshot(bufferAllocator)
+            val sessionAgeMs = (System.currentTimeMillis() - hygieneStats.sessionStartedMs).coerceAtLeast(0L)
+            if (TvPlayerCacheHygieneManager.shouldRecyclePlayerAtBoundary(
+                    episodesSinceRecycle = nextEpCount,
+                    sessionDurationMs = sessionAgeMs,
+                    heapUsageRatio = snap.heapUsageRatio,
+                    systemLowMemory = snap.systemLowMemory,
+                    pendingPressureFlag = pendingPressureRecycle
+                )
+            ) {
+                // Vollständigen Neuaufbau der ExoPlayer-Instanz auslösen (gibt alle MediaCodec-/FFmpeg-Puffer sicher frei)
+                pendingPressureRecycle = false
+                releaseAudioDsp()
+                val (freed, afterSnap) = hygieneManager.performBoundaryCleanup(bufferAllocator, suggestGcIfHighHeap = true)
+                hygieneStats = hygieneStats.copy(
+                    cleanupCount = hygieneStats.cleanupCount + 1,
+                    fullRecycleCount = hygieneStats.fullRecycleCount + 1,
+                    episodesSinceRecycle = 0,
+                    sessionStartedMs = System.currentTimeMillis(),
+                    lastCleanupAtMs = System.currentTimeMillis(),
+                    lastFreedBytesEstimate = freed,
+                    lastHeapPercent = afterSnap.heapPercent
+                )
+                lastLoadedItem = null
+                playerGeneration++
+                return@LaunchedEffect
+            } else {
+                releaseAudioDsp()
+                hygieneStats = hygieneStats.copy(episodesSinceRecycle = nextEpCount)
+            }
+        }
+
+        // Puffer der vorigen Folge explizit verwerfen & Caches trimmen (kein RAM-Stau bei 4+ Stunden Serien)
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
-        Coil.imageLoader(context).memoryCache?.clear()
+        val (freed, snapAfter) = hygieneManager.performBoundaryCleanup(bufferAllocator, suggestGcIfHighHeap = isEpisodeSwitch)
+        hygieneStats = hygieneStats.copy(
+            cleanupCount = hygieneStats.cleanupCount + if (isEpisodeSwitch) 1 else 0,
+            lastCleanupAtMs = System.currentTimeMillis(),
+            lastFreedBytesEstimate = if (isEpisodeSwitch) freed else hygieneStats.lastFreedBytesEstimate,
+            lastHeapPercent = snapAfter.heapPercent
+        )
 
         playerError = null
         currentTracks = Tracks.EMPTY
@@ -415,21 +524,22 @@ fun MediaPlayerTvScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
-            // Letzten Stand beim Schließen sofort sichern & alle Puffer/DSP-Ressourcen sauber freigeben
+            // Letzten Stand beim Schließen sofort sichern & alle Puffer-/Surface-/DSP-Ressourcen sauber freigeben
+            // Guard: Beim gezielten Folgenwechsel-Reset wurde lastLoadedItem bereits geleert und der Stand der vorigen Folge gesichert.
             val finalPos = exoPlayer.currentPosition.coerceAtLeast(0L)
             val finalDur = exoPlayer.duration.coerceAtLeast(0L)
+            val boundItem = lastLoadedItem
             val active = latestMediaItem
-            if (!active.streamUrl.isNullOrBlank() && finalPos > 0L) {
+            if (boundItem != null && boundItem.id == active.id && !active.streamUrl.isNullOrBlank() && finalPos > 0L) {
                 latestOnReportProgress(finalPos, finalDur, finalDur > 0L && finalPos >= (finalDur * 0.95).toLong())
             }
-            runCatching { audioEqualizer?.release() }
-            runCatching { loudnessEnhancer?.release() }
-            audioEqualizer = null
-            loudnessEnhancer = null
+            releaseAudioDsp()
             exoPlayer.removeListener(listener)
+            runCatching { exoPlayer.clearVideoSurface() }
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
             exoPlayer.release()
+            runCatching { bufferAllocator.trim() }
         }
     }
 
@@ -456,6 +566,29 @@ fun MediaPlayerTvScreen(
                     onReportProgress(cur, dur, dur > 0L && cur >= (dur * 0.95).toLong())
                 }
                 delay(1_000L)
+            }
+        }
+    }
+    // Regelmäßige unterbrechungsfreie Marathon-Cache-Bereinigung (prüft jede Minute; trimmt alle 10 Min. oder ab 68% Heap)
+    LaunchedEffect(hygieneManager, bufferAllocator) {
+        while (true) {
+            delay(60_000L)
+            val snap = hygieneManager.captureSnapshot(bufferAllocator)
+            val elapsed = (System.currentTimeMillis() - hygieneStats.lastCleanupAtMs).coerceAtLeast(0L)
+            if (TvPlayerCacheHygieneManager.shouldRunPeriodicCleanup(elapsed, snap.heapUsageRatio, snap.systemLowMemory)) {
+                val freed = hygieneManager.performSoftCleanup(bufferAllocator, clearTempFiles = true)
+                val after = hygieneManager.captureSnapshot(bufferAllocator)
+                hygieneStats = hygieneStats.copy(
+                    cleanupCount = hygieneStats.cleanupCount + 1,
+                    lastCleanupAtMs = System.currentTimeMillis(),
+                    lastFreedBytesEstimate = freed,
+                    lastHeapPercent = after.heapPercent
+                )
+                if (TvPlayerCacheHygieneManager.isMemoryPressureHigh(after.heapUsageRatio, after.systemLowMemory)) {
+                    pendingPressureRecycle = true
+                }
+            } else {
+                hygieneStats = hygieneStats.copy(lastHeapPercent = snap.heapPercent)
             }
         }
     }
@@ -539,7 +672,7 @@ fun MediaPlayerTvScreen(
         }
     }
 
-    val optionTools = remember(sleepRemainingSec, bookmarks.size, queueItems.size, settings.equalizerPreset) {
+    val optionTools = remember(sleepRemainingSec, bookmarks.size, queueItems.size, settings.equalizerPreset, hygieneStats) {
         listOf(
             PlayerOptionTool("equalizer", "Stimmen & Equalizer", "Aktiv: ${settings.equalizerPreset}", Icons.Rounded.GraphicEq),
             PlayerOptionTool("chapters", "Kapitel & Marken", "${bookmarks.size} gespeichert", Icons.Rounded.ListAlt),
@@ -557,6 +690,12 @@ fun MediaPlayerTvScreen(
             PlayerOptionTool("shuffle", "Shuffle", "Zufallswiedergabe", Icons.Rounded.Shuffle),
             PlayerOptionTool("repeat", "Wiederholen", "Aus / Ein / Alle", Icons.Rounded.Repeat),
             PlayerOptionTool("screenshot", "Screenshot", "Einzelbild sichern", Icons.Rounded.CameraAlt),
+            PlayerOptionTool(
+                "cleanup_cache",
+                "Cache bereinigen",
+                "RAM ${hygieneStats.lastHeapPercent}% · ${hygieneStats.cleanupCount}× gepflegt",
+                Icons.Rounded.CleaningServices
+            ),
         )
     }
 
@@ -919,6 +1058,19 @@ fun MediaPlayerTvScreen(
                                                         Player.REPEAT_MODE_ONE -> "Wiederholen: Ein Titel"
                                                         Player.REPEAT_MODE_ALL -> "Wiederholen: Alle"
                                                         else -> "Wiederholen: Aus"
+                                                    }
+                                                }
+                                                "cleanup_cache" -> {
+                                                    scope.launch {
+                                                        val (freed, after) = hygieneManager.performBoundaryCleanup(bufferAllocator, suggestGcIfHighHeap = true)
+                                                        hygieneStats = hygieneStats.copy(
+                                                            cleanupCount = hygieneStats.cleanupCount + 1,
+                                                            lastCleanupAtMs = System.currentTimeMillis(),
+                                                            lastFreedBytesEstimate = freed,
+                                                            lastHeapPercent = after.heapPercent
+                                                        )
+                                                        val kb = freed / 1024L
+                                                        toolNotice = "Cache & Puffer bereinigt (${kb} KB frei, RAM ${after.heapPercent}%)."
                                                     }
                                                 }
                                             }

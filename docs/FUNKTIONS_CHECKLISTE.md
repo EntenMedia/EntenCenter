@@ -10,9 +10,9 @@
 - [ ] A5: Unit-Tests (`:app:testDebugUnitTest`) im Workflow ausgeführt & Test-Report hochgeladen — *lokal grün (6/6), GitHub-Run noch offen*
 
 ## B) Funktionen & Parität mit EntenCenter2
-- [ ] B6: Serienkalender (`/api/nas/calendar`), Filmstarts (`/api/nas/filmstarts`) & Smart Home (`/api/nas/smarthome` + `/command`) mit echten NAS-Daten — *umgesetzt, Live-NAS- & TV-Test offen*
-- [ ] B7: TV-Anmeldung mit Benutzername, Passwort & echter Prüfung an `POST /api/nas/login` (Token verschlüsselt gespeichert) — *umgesetzt, Live-NAS- & TV-Test offen*
-- [ ] B8: Paritätsabgleich aller TV-Ansichten & Player-Funktionen inkl. Admin (`POST /api/nas/admin/notifications`), Statistiken (`/api/nas/statistics`), Benachrichtigungen (`/api/nas/notifications`) — *siehe Vergleichstabelle, fehlende Admin-Untermenüs & Volltest offen*
+- [ ] B6: Serienkalender (`/api/nas/calendar` inkl. Internet-Update, Online-Suche, Manuell hinzufügen/löschen), Filmstarts (`/api/nas/filmstarts`) & Smart Home (`/api/nas/smarthome`, `/command`, `/config`, maskierter Token & Rotation) mit echten NAS-Daten — *umgesetzt, Live-NAS- & TV-Test offen*
+- [ ] B7: TV-Anmeldung mit Benutzername, Passwort & echter Prüfung an `POST /api/nas/login` (Token verschlüsselt gespeichert) inkl. scannbarem QR-Code über `LocalMediaProxyServer` — *umgesetzt, Live-NAS- & TV-Test offen*
+- [ ] B8: Paritätsabgleich aller TV-Ansichten & Player-Funktionen inkl. aller 12 Admin-Unterbereiche, nativem Offline-Download-Manager, Vollbild-Foto-Diashow, Statistiken (`/api/nas/statistics`) & Benachrichtigungen (`/api/nas/notifications`) — *nativ auf TV umgesetzt, GitHub-Run & Volltest auf echtem TV offen*
 - [ ] B9: Smartphone-/Tablet-Web-Quellcode (`web/src`, `package.json`, `bun.lock`, `vite.config.ts`, `public/assets`) im Repo und Build im Workflow via `bun run build` — *umgesetzt, GitHub-Run noch offen*
 - [ ] B10: Handy-/Tablet-Updater auf `EntenMedia/EntenCenter` umgestellt + APK-Download & Installer-Bridge (`installUpdateApkFromUrl`) — *umgesetzt, Geräte-Update-Test offen*
 

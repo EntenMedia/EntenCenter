@@ -93,7 +93,53 @@ data class CalendarEntry(
     val synopsis: String = "",
     val isAvailableNow: Boolean = false,
     val fsk: Int = 0,
-    val posterUrl: String? = null
+    val posterUrl: String? = null,
+    val isManual: Boolean = false
+)
+
+enum class AdminSection(val id: String, val label: String, val description: String) {
+    OVERVIEW("overview", "Alle Bereiche", "Übersicht über alle Verwaltungsmodule"),
+    BROADCAST("broadcast", "Benachrichtigungen", "Mitteilungen an alle NAS-Benutzer senden"),
+    ERROR_REPORTS("error-reports", "Fehlermeldungen", "Gemeldete Medienfehler prüfen & bearbeiten"),
+    ASSISTANT_AVATAR("assistant-avatar", "Enten-Assistent", "Avatar-Bild des Assistenten verwalten"),
+    LIBRARY("library", "NAS-Inhalte & Upload", "Katalogeinträge bearbeiten oder löschen"),
+    PROFILES("profiles", "Profile & FSK", "Benutzerkonten und FSK-Limits anlegen"),
+    GOOGLE_TV("google-tv", "Google TV & Geräte", "Gekoppelte TV-Geräte & Design-5-Defaults"),
+    NETWORK("network", "Netzwerk-Konfig", "LAN/WAN, TLS-Optionen & Fritz!Box-Scan"),
+    PATHS("paths", "Pfad-Einstellungen", "Speicherpfade, Tresordatei & Scan-Ordner"),
+    TMDB("tmdb", "TMDB API", "Metadaten-API-Schlüssel setzen & testen"),
+    AUTH_METHODS("auth-methods", "Anmeldewege", "Erlaubte NAS-Anmeldeprotokolle"),
+    USER_STORAGE("user-storage", "Nutzerdaten & Cloud", "NAS- oder Cloud-/WebDAV-Speicher")
+}
+
+data class CalendarSearchCandidate(
+    val title: String,
+    val year: String = "",
+    val provider: String = "",
+    val genre: String = "",
+    val synopsis: String = "",
+    val posterUrl: String? = null,
+    val sourceLabel: String = ""
+)
+
+data class AdminErrorReport(
+    val id: String,
+    val title: String,
+    val message: String,
+    val status: String,
+    val reporter: String = "",
+    val createdAt: String = ""
+)
+
+data class AdminLibraryItem(
+    val id: String,
+    val title: String,
+    val kind: String,
+    val genre: String,
+    val year: Int,
+    val fsk: Int,
+    val synopsis: String,
+    val nasPath: String
 )
 
 data class FilmStartEntry(
@@ -168,7 +214,12 @@ data class DownloadEntry(
     val title: String,
     val sizeLabel: String,
     val progress: Float,
-    val status: String
+    val status: String,
+    val mediaId: String = "",
+    val streamUrl: String = "",
+    val localPath: String = "",
+    val bytesDownloaded: Long = 0L,
+    val totalBytes: Long = 0L
 )
 
 data class ChatMessage(

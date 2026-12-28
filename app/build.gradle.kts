@@ -124,6 +124,7 @@ dependencies {
   implementation(libs.androidx.media)
   implementation(libs.nextlib.media3ext)
   implementation(libs.androidx.profileinstaller)
+  implementation(libs.zxing.core)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   // Uncomment to use Firestore:

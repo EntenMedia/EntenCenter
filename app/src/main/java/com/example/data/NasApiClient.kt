@@ -225,7 +225,8 @@ class NasApiClient {
                                 synopsis = o.optString("synopsis", o.optString("description", "")),
                                 isAvailableNow = o.optBoolean("isAvailableNow", false),
                                 fsk = o.optInt("fsk", 0),
-                                posterUrl = posterRaw
+                                posterUrl = posterRaw,
+                                isManual = o.optBoolean("isManual", false) || o.optString("source", "").equals("manual", true) || id.startsWith("manual-")
                             )
                         )
                     }

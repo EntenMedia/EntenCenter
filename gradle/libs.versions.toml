@@ -48,6 +48,7 @@ webkit = "1.12.1"
 androidxMedia = "1.7.1"
 nextlibMedia3 = "1.8.0-0.9.0"
 profileinstaller = "1.4.1"
+zxingCore = "3.5.3"
 
 
 [libraries]
@@ -112,6 +113,7 @@ androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "w
 androidx-media = { group = "androidx.media", name = "media", version.ref = "androidxMedia" }
 nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlibMedia3" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 
 [plugins]

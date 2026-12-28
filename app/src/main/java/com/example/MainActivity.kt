@@ -45,7 +45,7 @@ import com.example.data.LegacyMigrationManager
 import com.example.data.configureAppCheck
 import com.example.ui.components.EntenSidebar
 import com.example.ui.components.EntenTopHeader
-import com.example.ui.screens.AdminTvScreen
+import com.example.ui.screens.AdminTvFullScreen
 import com.example.ui.screens.AssistantTvScreen
 import com.example.ui.screens.CalendarTvScreen
 import com.example.ui.screens.DownloadsTvScreen
@@ -55,6 +55,7 @@ import com.example.ui.screens.LibraryTvScreen
 import com.example.ui.screens.LoginNasTvScreen
 import com.example.ui.screens.MediaPlayerTvScreen
 import com.example.ui.screens.NotificationsTvScreen
+import com.example.ui.screens.PhotoSlideshowTvScreen
 import com.example.ui.screens.ProfileThemesTvScreen
 import com.example.ui.screens.SmartHomeTvScreen
 import com.example.ui.screens.StatisticsTvScreen
@@ -191,8 +192,17 @@ private fun EntenCenterRootShell(
 ) {
     val palette = LocalEntenPalette.current
 
-    BackHandler(enabled = state.isPlayerOpen || state.selectedMediaForDetail != null || state.currentRoute != EntenRoute.HOME) {
+    BackHandler(enabled = state.isSlideshowOpen || state.isPlayerOpen || state.selectedMediaForDetail != null || state.currentRoute != EntenRoute.HOME) {
         viewModel.navigateBack()
+    }
+
+    if (state.isSlideshowOpen && state.slideshowPhotos.isNotEmpty()) {
+        PhotoSlideshowTvScreen(
+            photos = state.slideshowPhotos,
+            initialIndex = state.slideshowInitialIndex,
+            onClose = { viewModel.closePhotoSlideshow() }
+        )
+        return
     }
 
     if (state.isPlayerOpen && state.activePlaybackItem != null) {
@@ -266,11 +276,16 @@ private fun EntenCenterRootShell(
                 if (showSidebar || (isCompact && state.isSidebarOpen)) {
                     EntenSidebar(
                         currentRoute = state.currentRoute,
+                        activeAdminSection = state.activeAdminSection,
                         activeUser = state.nasStatus.activeUser,
                         downloadsBadge = state.downloads.size,
                         unreadNotifications = state.notifications.count { !it.isRead },
                         onSelectRoute = { route ->
                             viewModel.navigateTo(route)
+                            if (isCompact) viewModel.toggleSidebar()
+                        },
+                        onSelectAdminSection = { sec ->
+                            viewModel.selectAdminSection(sec)
                             if (isCompact) viewModel.toggleSidebar()
                         },
                         onCollapse = { viewModel.toggleSidebar() },
@@ -304,12 +319,25 @@ private fun EntenCenterRootShell(
                             onOpenDetail = { viewModel.openDetail(it) },
                             onDismissDetail = { viewModel.dismissDetail() },
                             onPlay = { viewModel.openPlayer(it) },
+                            onOpenSlideshow = { viewModel.openPhotoSlideshow(it) },
+                            onDownloadItem = { viewModel.startDownload(it) },
                             onToggleWatchlist = { viewModel.toggleWatchlist(it) }
                         )
-                        EntenRoute.DOWNLOADS -> DownloadsTvScreen(state = state)
+                        EntenRoute.DOWNLOADS -> DownloadsTvScreen(
+                            state = state,
+                            onCancelDownload = { viewModel.cancelDownload(it) },
+                            onDeleteDownload = { viewModel.deleteDownload(it) },
+                            onPlayOffline = { viewModel.playOfflineDownload(it) }
+                        )
                         EntenRoute.CALENDAR -> CalendarTvScreen(
                             state = state,
                             onRefresh = { viewModel.refreshCalendar() },
+                            onInternetRefresh = { viewModel.refreshCalendarInternet() },
+                            onSearchSeries = { viewModel.searchCalendarSeries(it) },
+                            onAddManualSeries = { title, season, ep, date, prov, genre, syn, pin ->
+                                viewModel.addManualCalendarSeries(title, season, ep, date, prov, genre, syn, pin)
+                            },
+                            onDeleteManualSeries = { viewModel.deleteManualCalendarSeries(it) },
                             onToggleFavorite = { id, fav -> viewModel.toggleCalendarFavorite(id, fav) }
                         )
                         EntenRoute.FILMSTARTS -> FilmStartsTvScreen(
@@ -347,7 +375,13 @@ private fun EntenCenterRootShell(
                             onRefresh = { viewModel.refreshSmartHome() },
                             onCommand = { action, vol, muted, power ->
                                 viewModel.sendSmartHomeAction(action, vol, muted, power)
-                            }
+                            },
+                            onSaveConfig = { gh, ax, dev, room, inv ->
+                                viewModel.saveSmartHomeConfig(gh, ax, dev, room, inv)
+                            },
+                            onRevealToken = { viewModel.revealSmartHomeToken() },
+                            onHideToken = { viewModel.hideSmartHomeToken() },
+                            onRotateToken = { viewModel.rotateSmartHomeToken() }
                         )
                         EntenRoute.PROFILE -> ProfileThemesTvScreen(
                             state = state,
@@ -365,9 +399,19 @@ private fun EntenCenterRootShell(
                             onDownloadApk = { viewModel.downloadLatestApk() },
                             onInstallApk = { viewModel.installDownloadedApk() }
                         )
-                        EntenRoute.ADMIN -> AdminTvScreen(
+                        EntenRoute.ADMIN -> AdminTvFullScreen(
                             state = state,
-                            onSendBroadcast = { t, ti, m -> viewModel.sendAdminBroadcast(t, ti, m) }
+                            onSelectSection = { viewModel.selectAdminSection(it) },
+                            onSendBroadcast = { t, ti, m -> viewModel.sendAdminBroadcast(t, ti, m) },
+                            onLoadSection = { viewModel.loadAdminSection(it) },
+                            onUpdateErrorReportStatus = { id, st -> viewModel.updateAdminErrorReportStatus(id, st) },
+                            onDeleteErrorReport = { id -> viewModel.deleteAdminErrorReport(id) },
+                            onUpdateAssistantAvatar = { dataUrl -> viewModel.updateAdminAssistantAvatar(dataUrl) },
+                            onSaveLibraryItem = { item -> viewModel.saveAdminLibraryItem(item) },
+                            onDeleteLibraryItem = { id -> viewModel.deleteAdminLibraryItem(id) },
+                            onCreateProfile = { u, d, p, r, fsk -> viewModel.createAdminProfile(u, d, p, r, fsk) },
+                            onPutAdminJson = { path, body, msg -> viewModel.putAdminJson(path, body, msg) },
+                            onPostAdminJson = { path, body, msg -> viewModel.postAdminJson(path, body, msg) }
                         )
                         EntenRoute.LOGIN -> LoginNasTvScreen(
                             state = state,

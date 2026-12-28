@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AdminSection
 import com.example.data.EntenRoute
 import com.example.ui.theme.LocalEntenPalette
 
@@ -80,10 +81,12 @@ import com.example.ui.theme.LocalEntenPalette
 @Composable
 fun EntenSidebar(
     currentRoute: EntenRoute,
+    activeAdminSection: AdminSection = AdminSection.OVERVIEW,
     activeUser: String,
     downloadsBadge: Int,
     unreadNotifications: Int,
     onSelectRoute: (EntenRoute) -> Unit,
+    onSelectAdminSection: (AdminSection) -> Unit = { onSelectRoute(EntenRoute.ADMIN) },
     onCollapse: () -> Unit,
     onLogoutClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -95,18 +98,18 @@ fun EntenSidebar(
 
     val adminChildren = remember {
         listOf(
-            "Alle Bereiche" to Icons.Outlined.Layers,
-            "Benachrichtigungen" to Icons.Outlined.Notifications,
-            "Fehlermeldungen" to Icons.Outlined.WarningAmber,
-            "Enten-Assistent" to Icons.Outlined.AutoAwesome,
-            "NAS-Inhalte & Upload" to Icons.Outlined.SdStorage,
-            "Profile & FSK" to Icons.Outlined.People,
-            "Google TV & Geräte" to Icons.Outlined.Tv,
-            "Netzwerk-Konfig" to Icons.Outlined.NetworkCheck,
-            "Pfad-Einstellungen" to Icons.Outlined.FolderOpen,
-            "TMDB API" to Icons.Outlined.Movie,
-            "Anmeldewege" to Icons.Outlined.Key,
-            "Nutzerdaten & Cloud" to Icons.Outlined.Storage
+            Triple(AdminSection.OVERVIEW, "Alle Bereiche", Icons.Outlined.Layers),
+            Triple(AdminSection.BROADCAST, "Benachrichtigungen", Icons.Outlined.Notifications),
+            Triple(AdminSection.ERROR_REPORTS, "Fehlermeldungen", Icons.Outlined.WarningAmber),
+            Triple(AdminSection.ASSISTANT_AVATAR, "Enten-Assistent", Icons.Outlined.AutoAwesome),
+            Triple(AdminSection.LIBRARY, "NAS-Inhalte & Upload", Icons.Outlined.SdStorage),
+            Triple(AdminSection.PROFILES, "Profile & FSK", Icons.Outlined.People),
+            Triple(AdminSection.GOOGLE_TV, "Google TV & Geräte", Icons.Outlined.Tv),
+            Triple(AdminSection.NETWORK, "Netzwerk-Konfig", Icons.Outlined.NetworkCheck),
+            Triple(AdminSection.PATHS, "Pfad-Einstellungen", Icons.Outlined.FolderOpen),
+            Triple(AdminSection.TMDB, "TMDB API", Icons.Outlined.Movie),
+            Triple(AdminSection.AUTH_METHODS, "Anmeldewege", Icons.Outlined.Key),
+            Triple(AdminSection.USER_STORAGE, "Nutzerdaten & Cloud", Icons.Outlined.Storage)
         )
     }
 
@@ -278,14 +281,14 @@ fun EntenSidebar(
                     modifier = Modifier.padding(start = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    adminChildren.forEach { (label, icon) ->
+                    adminChildren.forEach { (section, label, icon) ->
                         SidebarLeafItem(
                             label = label,
                             icon = icon,
-                            selected = currentRoute == EntenRoute.ADMIN && label == "Alle Bereiche",
+                            selected = currentRoute == EntenRoute.ADMIN && activeAdminSection == section,
                             badge = null,
-                            testTag = "sidebar_admin_${label.lowercase().replace(' ', '_')}",
-                            onClick = { onSelectRoute(EntenRoute.ADMIN) }
+                            testTag = "sidebar_admin_${section.id}",
+                            onClick = { onSelectAdminSection(section) }
                         )
                     }
                 }

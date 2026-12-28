@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -57,6 +59,8 @@ fun LibraryTvScreen(
     onOpenDetail: (EntenMediaItem) -> Unit,
     onDismissDetail: () -> Unit,
     onPlay: (EntenMediaItem) -> Unit,
+    onOpenSlideshow: (EntenMediaItem) -> Unit = {},
+    onDownloadItem: (EntenMediaItem) -> Unit = {},
     onToggleWatchlist: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -225,17 +229,38 @@ fun LibraryTvScreen(
                 }
             },
             confirmButton = {
-                EntenPrimaryButton(
-                    onClick = { onPlay(detail) },
-                    testTag = "detail_play_button"
-                ) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Abspielen")
+                if (detail.category == MediaCategory.IMAGE) {
+                    EntenPrimaryButton(
+                        onClick = { onOpenSlideshow(detail) },
+                        testTag = "detail_slideshow_button"
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Diashow starten")
+                    }
+                } else {
+                    EntenPrimaryButton(
+                        onClick = { onPlay(detail) },
+                        testTag = "detail_play_button"
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Abspielen")
+                    }
                 }
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (detail.category != MediaCategory.IMAGE && !detail.streamUrl.isNullOrBlank()) {
+                        EntenSecondaryButton(
+                            onClick = { onDownloadItem(detail) },
+                            testTag = "detail_download_button"
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Download")
+                        }
+                    }
                     EntenSecondaryButton(
                         onClick = { onToggleWatchlist(detail.id) },
                         testTag = "detail_watchlist_button"

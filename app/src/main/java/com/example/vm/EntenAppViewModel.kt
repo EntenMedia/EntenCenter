@@ -41,10 +41,17 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import com.example.data.AdminErrorReport
+import com.example.data.AdminLibraryItem
+import com.example.data.AdminSection
 import com.example.data.CalendarEntry
+import com.example.data.CalendarSearchCandidate
 import com.example.data.FilmStartEntry
+import com.example.data.NasAdminApiClient
 import com.example.data.SmartHomeSnapshot
 import com.example.data.StatisticsSnapshot
+import com.example.data.TvDownloadManager
+import org.json.JSONObject
 
 data class EntenUiState(
     val currentRoute: EntenRoute = EntenRoute.HOME,
@@ -100,13 +107,36 @@ data class EntenUiState(
     val isAnalyzingVision: Boolean = false,
     val visionResult: String? = null,
     val visionError: String? = null,
-    val migrationReport: com.example.data.MigrationReport? = null
+    val migrationReport: com.example.data.MigrationReport? = null,
+    // Foto-Diashow
+    val isSlideshowOpen: Boolean = false,
+    val slideshowPhotos: List<EntenMediaItem> = emptyList(),
+    val slideshowInitialIndex: Int = 0,
+    // Kalender-Erweiterungen
+    val calendarSearchCandidates: List<CalendarSearchCandidate> = emptyList(),
+    val isSearchingCalendar: Boolean = false,
+    val calendarActionStatus: String? = null,
+    // Smart-Home-Token (standardmäßig maskiert = null)
+    val smartHomeRevealedToken: String? = null,
+    // Alle 12 Admin-Bereiche
+    val activeAdminSection: AdminSection = AdminSection.OVERVIEW,
+    val isLoadingAdmin: Boolean = false,
+    val adminStatusMessage: String? = null,
+    val adminErrorMessage: String? = null,
+    val adminErrorReports: List<AdminErrorReport> = emptyList(),
+    val adminLibraryItems: List<AdminLibraryItem> = emptyList(),
+    val adminJsonSnapshots: Map<AdminSection, JSONObject> = emptyMap(),
+    val adminDesign5Snapshot: JSONObject? = null,
+    val adminFritzSnapshot: JSONObject? = null,
+    val adminScanFoldersSnapshot: JSONObject? = null
 )
 
 class EntenAppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefsStore = EntenPrefsStore(application)
     private val nasClient = NasApiClient()
+    private val nasAdminClient = NasAdminApiClient()
+    private val downloadManager = TvDownloadManager(application)
     val updater = AppUpdater(application)
     private val aiRepository: AiRepository = FirebaseEntenAiRepository.createDefault(application)
 
@@ -120,6 +150,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
             ),
             hasLegacyVault = prefsStore.readHasLegacyVault(),
             hasAuthToken = prefsStore.readAuthToken().isNotBlank(),
+            downloads = downloadManager.loadSavedDownloads(),
             bookmarksByMediaId = prefsStore.loadAllBookmarks(),
             migrationReport = com.example.data.LegacyMigrationManager(application, prefsStore).loadCombinedReport()
         )
@@ -236,6 +267,10 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
 
     fun navigateBack(): Boolean {
         val s = _uiState.value
+        if (s.isSlideshowOpen) {
+            closePhotoSlideshow()
+            return true
+        }
         if (s.isPlayerOpen) {
             closePlayer()
             return true
@@ -290,6 +325,137 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
 
     fun closePlayer() {
         _uiState.update { it.copy(isPlayerOpen = false) }
+    }
+
+    // --- Vollbild-Foto-Diashow ---
+    fun openPhotoSlideshow(item: EntenMediaItem) {
+        val photos = _uiState.value.mediaItems.filter { it.category == MediaCategory.IMAGE }.ifEmpty { listOf(item) }
+        val startIdx = photos.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                selectedMediaForDetail = null,
+                isSlideshowOpen = true,
+                slideshowPhotos = photos,
+                slideshowInitialIndex = startIdx
+            )
+        }
+    }
+
+    fun closePhotoSlideshow() {
+        _uiState.update { it.copy(isSlideshowOpen = false) }
+    }
+
+    // --- Nativer TV-Offline-Download-Manager ---
+    fun startDownload(item: EntenMediaItem) {
+        val url = item.streamUrl?.takeIf { it.isNotBlank() } ?: run {
+            _uiState.update { it.copy(statusBanner = "Kein direkter Stream-Link zum Herunterladen vorhanden.") }
+            return
+        }
+        val entryId = "dl-${item.id}-${System.currentTimeMillis()}"
+        val initialEntry = DownloadEntry(
+            id = entryId,
+            title = item.title,
+            sizeLabel = "Startet...",
+            progress = 0f,
+            status = "Lädt...",
+            mediaId = item.id,
+            streamUrl = url
+        )
+        _uiState.update { state ->
+            val updated = listOf(initialEntry) + state.downloads
+            downloadManager.saveManifest(updated)
+            state.copy(
+                selectedMediaForDetail = null,
+                downloads = updated,
+                statusBanner = "Download gestartet: ${item.title}"
+            )
+        }
+        viewModelScope.launch {
+            val res = downloadManager.downloadMedia(entryId, item.title, url, authToken) { bytes, total, progress, label ->
+                _uiState.update { state ->
+                    val updated = state.downloads.map { d ->
+                        if (d.id == entryId) d.copy(
+                            bytesDownloaded = bytes,
+                            totalBytes = total,
+                            progress = progress,
+                            sizeLabel = label,
+                            status = "Lädt..."
+                        ) else d
+                    }
+                    state.copy(downloads = updated)
+                }
+            }
+            res.fold(
+                onSuccess = { file ->
+                    _uiState.update { state ->
+                        val updated = state.downloads.map { d ->
+                            if (d.id == entryId) d.copy(
+                                localPath = file.absolutePath,
+                                progress = 1f,
+                                status = "Heruntergeladen",
+                                sizeLabel = TvDownloadManager.formatBytes(file.length())
+                            ) else d
+                        }
+                        downloadManager.saveManifest(updated)
+                        state.copy(downloads = updated, statusBanner = "Offline verfügbar: ${item.title}")
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        val updated = state.downloads.map { d ->
+                            if (d.id == entryId) d.copy(status = "Fehler: ${err.localizedMessage ?: "abgebrochen"}") else d
+                        }
+                        downloadManager.saveManifest(updated)
+                        state.copy(downloads = updated)
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelDownload(entryId: String) {
+        downloadManager.cancel(entryId)
+        _uiState.update { state ->
+            val updated = state.downloads.map { d ->
+                if (d.id == entryId) d.copy(status = "Abgebrochen") else d
+            }
+            downloadManager.saveManifest(updated)
+            state.copy(downloads = updated)
+        }
+    }
+
+    fun deleteDownload(entryId: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == entryId }
+        if (target != null) {
+            downloadManager.cancel(entryId)
+            downloadManager.deleteFile(target.localPath)
+        }
+        _uiState.update { state ->
+            val updated = state.downloads.filterNot { it.id == entryId }
+            downloadManager.saveManifest(updated)
+            state.copy(downloads = updated)
+        }
+    }
+
+    fun playOfflineDownload(entry: DownloadEntry) {
+        val uri = downloadManager.toPlaybackUri(entry.localPath) ?: run {
+            _uiState.update { it.copy(statusBanner = "Lokale Datei nicht gefunden.") }
+            return
+        }
+        val base = _uiState.value.mediaItems.firstOrNull { it.id == entry.mediaId }
+        val offlineItem = (base ?: EntenMediaItem(
+            id = entry.mediaId.ifBlank { entry.id },
+            title = entry.title,
+            subtitle = "Offline gespeichert",
+            description = "Lokale Offline-Wiedergabe",
+            category = MediaCategory.MOVIE,
+            year = 2025,
+            genre = "Offline",
+            rating = 0f,
+            durationMinutes = 0,
+            posterRes = com.example.R.drawable.ec_cover_nas_video
+        )).copy(streamUrl = uri)
+        openPlayer(offlineItem)
     }
 
     fun toggleWatchlist(itemId: String) {
@@ -987,6 +1153,334 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 else srv
             }
             _uiState.update { it.copy(mediaItems = merged) }
+        }
+    }
+
+    // --- Erweiterte Kalender-Aktionen ---
+    fun refreshCalendarInternet() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCalendar = true, calendarActionStatus = "Aktualisiere Kalender aus dem Internet...") }
+            nasAdminClient.refreshCalendarInternet(url, authToken).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(calendarActionStatus = "Serienkalender online aktualisiert.") }
+                    refreshCalendar()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isLoadingCalendar = false, calendarError = err.localizedMessage) }
+                }
+            )
+        }
+    }
+
+    fun searchCalendarSeries(query: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSearchingCalendar = true, calendarActionStatus = null) }
+            nasAdminClient.searchCalendarSeries(url, authToken, query).fold(
+                onSuccess = { list ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingCalendar = false,
+                            calendarSearchCandidates = list,
+                            calendarActionStatus = if (list.isEmpty()) "Keine Treffer für „$query“." else "${list.size} Treffer gefunden."
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(isSearchingCalendar = false, calendarActionStatus = "Suche fehlgeschlagen: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    fun addManualCalendarSeries(
+        title: String,
+        season: Int?,
+        episode: Int?,
+        releaseDate: String,
+        provider: String,
+        genre: String,
+        synopsis: String,
+        pinFavorite: Boolean
+    ) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasAdminClient.addManualCalendarSeries(
+                url, authToken, title, season, episode, releaseDate, provider, genre, synopsis, pinFavorite
+            ).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(calendarActionStatus = "„$title“ zum Kalender hinzugefügt.", calendarSearchCandidates = emptyList()) }
+                    refreshCalendar()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(calendarActionStatus = "Hinzufügen fehlgeschlagen: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    fun deleteManualCalendarSeries(id: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasAdminClient.deleteManualCalendarSeries(url, authToken, id).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(calendarActionStatus = "Manueller Eintrag gelöscht.") }
+                    refreshCalendar()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(calendarActionStatus = "Löschen fehlgeschlagen: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    // --- Erweiterte Smart-Home-Admin-Aktionen ---
+    fun saveSmartHomeConfig(
+        googleHome: Boolean,
+        alexa: Boolean,
+        deviceName: String,
+        roomName: String,
+        invocationName: String
+    ) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasAdminClient.updateSmartHomeConfig(url, authToken, googleHome, alexa, deviceName, roomName, invocationName).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(smartHomeStatus = "Smart-Home-Konfiguration gespeichert.") }
+                    refreshSmartHome()
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(smartHomeError = "Speichern fehlgeschlagen: ${err.localizedMessage}") }
+                }
+            )
+        }
+    }
+
+    fun revealSmartHomeToken() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasAdminClient.fetchSmartHomeToken(url, authToken).fold(
+                onSuccess = { tok -> _uiState.update { it.copy(smartHomeRevealedToken = tok) } },
+                onFailure = { err -> _uiState.update { it.copy(smartHomeError = "Token-Abruf fehlgeschlagen: ${err.localizedMessage}") } }
+            )
+        }
+    }
+
+    fun hideSmartHomeToken() {
+        _uiState.update { it.copy(smartHomeRevealedToken = null) }
+    }
+
+    fun rotateSmartHomeToken() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasAdminClient.rotateSmartHomeToken(url, authToken).fold(
+                onSuccess = { tok ->
+                    _uiState.update { it.copy(smartHomeRevealedToken = tok, smartHomeStatus = "Webhook-Token neu erzeugt.") }
+                    refreshSmartHome()
+                },
+                onFailure = { err -> _uiState.update { it.copy(smartHomeError = "Rotation fehlgeschlagen: ${err.localizedMessage}") } }
+            )
+        }
+    }
+
+    // --- Alle 12 Admin-Bereiche ---
+    fun selectAdminSection(section: AdminSection) {
+        _uiState.update {
+            it.copy(
+                activeAdminSection = section,
+                adminStatusMessage = null,
+                adminErrorMessage = null
+            )
+        }
+        if (_uiState.value.currentRoute != EntenRoute.ADMIN) {
+            navigateTo(EntenRoute.ADMIN)
+        }
+    }
+
+    fun loadAdminSection(section: AdminSection) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) {
+            _uiState.update { it.copy(adminErrorMessage = "Bitte zuerst am NAS anmelden.") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true, adminErrorMessage = null, adminStatusMessage = null) }
+            when (section) {
+                AdminSection.ERROR_REPORTS -> nasAdminClient.fetchErrorReports(url, authToken).fold(
+                    onSuccess = { list -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorReports = list) } },
+                    onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+                )
+                AdminSection.LIBRARY -> nasAdminClient.fetchAdminLibrary(url, authToken).fold(
+                    onSuccess = { list -> _uiState.update { it.copy(isLoadingAdmin = false, adminLibraryItems = list) } },
+                    onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+                )
+                AdminSection.GOOGLE_TV -> coroutineScope {
+                    val gtv = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/google-tv") }
+                    val d5 = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/design5") }
+                    val gtvRes = gtv.await()
+                    val d5Res = d5.await()
+                    _uiState.update { s ->
+                        s.copy(
+                            isLoadingAdmin = false,
+                            adminJsonSnapshots = gtvRes.getOrNull()?.let { s.adminJsonSnapshots + (section to it) } ?: s.adminJsonSnapshots,
+                            adminDesign5Snapshot = d5Res.getOrNull() ?: s.adminDesign5Snapshot,
+                            adminErrorMessage = gtvRes.exceptionOrNull()?.localizedMessage ?: d5Res.exceptionOrNull()?.localizedMessage
+                        )
+                    }
+                }
+                AdminSection.NETWORK -> coroutineScope {
+                    val net = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/network-config") }
+                    val fritz = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/fritz-discovery") }
+                    val netRes = net.await()
+                    val fritzRes = fritz.await()
+                    _uiState.update { s ->
+                        s.copy(
+                            isLoadingAdmin = false,
+                            adminJsonSnapshots = netRes.getOrNull()?.let { s.adminJsonSnapshots + (section to it) } ?: s.adminJsonSnapshots,
+                            adminFritzSnapshot = fritzRes.getOrNull() ?: s.adminFritzSnapshot,
+                            adminErrorMessage = netRes.exceptionOrNull()?.localizedMessage ?: fritzRes.exceptionOrNull()?.localizedMessage
+                        )
+                    }
+                }
+                AdminSection.PATHS -> coroutineScope {
+                    val p = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/path-settings") }
+                    val sc = async { nasAdminClient.getJson(url, authToken, "/api/nas/admin/scan-folders") }
+                    val pRes = p.await()
+                    val scRes = sc.await()
+                    _uiState.update { s ->
+                        s.copy(
+                            isLoadingAdmin = false,
+                            adminJsonSnapshots = pRes.getOrNull()?.let { s.adminJsonSnapshots + (section to it) } ?: s.adminJsonSnapshots,
+                            adminScanFoldersSnapshot = scRes.getOrNull() ?: s.adminScanFoldersSnapshot,
+                            adminErrorMessage = pRes.exceptionOrNull()?.localizedMessage ?: scRes.exceptionOrNull()?.localizedMessage
+                        )
+                    }
+                }
+                AdminSection.TMDB -> nasAdminClient.getJson(url, authToken, "/api/nas/admin/tmdb-config").fold(
+                    onSuccess = { obj -> _uiState.update { it.copy(isLoadingAdmin = false, adminJsonSnapshots = it.adminJsonSnapshots + (section to obj)) } },
+                    onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+                )
+                AdminSection.AUTH_METHODS -> nasAdminClient.getJson(url, authToken, "/api/nas/admin/nas-auth-methods").fold(
+                    onSuccess = { obj -> _uiState.update { it.copy(isLoadingAdmin = false, adminJsonSnapshots = it.adminJsonSnapshots + (section to obj)) } },
+                    onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+                )
+                AdminSection.USER_STORAGE -> nasAdminClient.getJson(url, authToken, "/api/nas/admin/user-storage").fold(
+                    onSuccess = { obj -> _uiState.update { it.copy(isLoadingAdmin = false, adminJsonSnapshots = it.adminJsonSnapshots + (section to obj)) } },
+                    onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+                )
+                else -> _uiState.update { it.copy(isLoadingAdmin = false) }
+            }
+        }
+    }
+
+    fun updateAdminErrorReportStatus(id: String, status: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            nasAdminClient.updateErrorReportStatus(url, authToken, id, status).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(adminStatusMessage = "Status aktualisiert ($status).") }
+                    loadAdminSection(AdminSection.ERROR_REPORTS)
+                },
+                onFailure = { err -> _uiState.update { it.copy(adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun deleteAdminErrorReport(id: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            nasAdminClient.deleteErrorReport(url, authToken, id).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(adminStatusMessage = "Fehlermeldung gelöscht.") }
+                    loadAdminSection(AdminSection.ERROR_REPORTS)
+                },
+                onFailure = { err -> _uiState.update { it.copy(adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun updateAdminAssistantAvatar(dataUrlOrNull: String?) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true, adminErrorMessage = null, adminStatusMessage = null) }
+            nasAdminClient.updateAssistantAvatar(url, authToken, dataUrlOrNull).fold(
+                onSuccess = { _uiState.update { it.copy(isLoadingAdmin = false, adminStatusMessage = "Assistenten-Avatar aktualisiert.") } },
+                onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun saveAdminLibraryItem(item: AdminLibraryItem) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            nasAdminClient.updateAdminLibraryItem(url, authToken, item).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(adminStatusMessage = "Eintrag gespeichert.") }
+                    loadAdminSection(AdminSection.LIBRARY)
+                },
+                onFailure = { err -> _uiState.update { it.copy(adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun deleteAdminLibraryItem(id: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            nasAdminClient.deleteAdminLibraryItem(url, authToken, id).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(adminStatusMessage = "Eintrag gelöscht.") }
+                    loadAdminSection(AdminSection.LIBRARY)
+                },
+                onFailure = { err -> _uiState.update { it.copy(adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun createAdminProfile(username: String, displayName: String, password: String, role: String, fskLimit: Int) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true, adminErrorMessage = null, adminStatusMessage = null) }
+            nasAdminClient.createAdminProfile(url, authToken, username, displayName, password, role, fskLimit).fold(
+                onSuccess = { _uiState.update { it.copy(isLoadingAdmin = false, adminStatusMessage = "Profil „$username“ angelegt.") } },
+                onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun putAdminJson(path: String, payload: JSONObject, successMsg: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        val section = _uiState.value.activeAdminSection
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true, adminErrorMessage = null, adminStatusMessage = null) }
+            nasAdminClient.putJson(url, authToken, path, payload).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(isLoadingAdmin = false, adminStatusMessage = successMsg) }
+                    loadAdminSection(section)
+                },
+                onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+            )
+        }
+    }
+
+    fun postAdminJson(path: String, payload: JSONObject, successMsg: String) {
+        val url = _uiState.value.nasStatus.serverUrl
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingAdmin = true, adminErrorMessage = null, adminStatusMessage = null) }
+            nasAdminClient.postJson(url, authToken, path, payload).fold(
+                onSuccess = { res ->
+                    val detail = res.optString("message", res.optString("status", "")).takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+                    _uiState.update { it.copy(isLoadingAdmin = false, adminStatusMessage = "$successMsg$detail") }
+                },
+                onFailure = { err -> _uiState.update { it.copy(isLoadingAdmin = false, adminErrorMessage = err.localizedMessage) } }
+            )
         }
     }
 }

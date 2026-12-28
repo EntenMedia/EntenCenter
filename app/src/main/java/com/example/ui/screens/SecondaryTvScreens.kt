@@ -61,11 +61,32 @@ import com.example.ui.components.EntenPrimaryButton
 import com.example.ui.components.EntenSecondaryButton
 import com.example.ui.components.MediaArtwork
 import com.example.ui.components.TvFocusCard
+import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import com.example.data.DownloadEntry
+import com.example.ui.components.QrCodeImage
 import com.example.ui.theme.LocalEntenPalette
 import com.example.vm.EntenUiState
+import de.entencenter.app.LocalMediaProxyServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
-fun DownloadsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
+fun DownloadsTvScreen(
+    state: EntenUiState,
+    onCancelDownload: (String) -> Unit = {},
+    onDeleteDownload: (String) -> Unit = {},
+    onPlayOffline: (DownloadEntry) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     val palette = LocalEntenPalette.current
     Column(
         modifier = modifier
@@ -74,13 +95,72 @@ fun DownloadsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Enten Download", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+        Text("Enten Download (Offline)", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
         if (state.downloads.isEmpty()) {
-            InfoBannerCard("Keine aktiven Downloads. Offline-Dateien werden auf Smartphone/Tablet im WebView-Pfad verwaltet; auf Android TV erfolgt die Wiedergabe direkt per NAS-Stream.")
+            InfoBannerCard("Keine Offline-Downloads vorhanden. Öffne in der EntenTheke einen Film, eine Serie oder Musik und tippe auf „Download“, um die Datei lokal für Offline-Wiedergabe zu speichern.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.downloads, key = { it.id }) { dl ->
-                    InfoBannerCard("${dl.title} • ${dl.sizeLabel} • ${dl.status} (${(dl.progress * 100).toInt()} %)")
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.surface)
+                            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(dl.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                                Text(
+                                    "${dl.status} • ${dl.sizeLabel} (${(dl.progress * 100).toInt()} %)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.accent400
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (dl.status == "Lädt...") {
+                                    EntenSecondaryButton(
+                                        onClick = { onCancelDownload(dl.id) },
+                                        testTag = "dl_cancel_${dl.id}"
+                                    ) {
+                                        Icon(Icons.Rounded.Cancel, contentDescription = "Abbrechen", modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Stopp")
+                                    }
+                                }
+                                if (dl.status == "Heruntergeladen" && dl.localPath.isNotBlank()) {
+                                    EntenPrimaryButton(
+                                        onClick = { onPlayOffline(dl) },
+                                        testTag = "dl_play_${dl.id}"
+                                    ) {
+                                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Offline abspielen")
+                                    }
+                                }
+                                EntenSecondaryButton(
+                                    onClick = { onDeleteDownload(dl.id) },
+                                    testTag = "dl_delete_${dl.id}"
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Löschen", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                        if (dl.status == "Lädt..." || dl.progress in 0.01f..0.99f) {
+                            LinearProgressIndicator(
+                                progress = { dl.progress.coerceIn(0f, 1f) },
+                                color = palette.accent400,
+                                trackColor = palette.surfaceElevated,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -91,6 +171,10 @@ fun DownloadsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
 fun CalendarTvScreen(
     state: EntenUiState,
     onRefresh: () -> Unit,
+    onInternetRefresh: () -> Unit = {},
+    onSearchSeries: (String) -> Unit = {},
+    onAddManualSeries: (title: String, season: Int?, episode: Int?, releaseDate: String, provider: String, genre: String, synopsis: String, pinFavorite: Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteManualSeries: (String) -> Unit = {},
     onToggleFavorite: (String, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -109,12 +193,28 @@ fun CalendarTvScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Serienkalender", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-                EntenSecondaryButton(onClick = onRefresh, testTag = "calendar_refresh_button") {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Aktualisieren")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EntenSecondaryButton(onClick = onInternetRefresh, testTag = "calendar_internet_refresh_button") {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Internet-Update")
+                    }
+                    EntenSecondaryButton(onClick = onRefresh, testTag = "calendar_refresh_button") {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Aktualisieren")
+                    }
                 }
             }
+        }
+        item {
+            CalendarSearchAndManualPanel(
+                candidates = state.calendarSearchCandidates,
+                isSearching = state.isSearchingCalendar,
+                statusMessage = state.calendarActionStatus,
+                onSearchSeries = onSearchSeries,
+                onAddManualSeries = onAddManualSeries
+            )
         }
         if (state.isLoadingCalendar) {
             item { LoadingBannerCard("Lade Serienkalender von /api/nas/calendar...") }
@@ -157,12 +257,20 @@ fun CalendarTvScreen(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(entry.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
                         Text(
-                            "${entry.episode} • ${entry.provider} • ${entry.dateLabel}" + if (entry.isAvailableNow) " • Verfügbar" else "",
+                            "${entry.episode} • ${entry.provider} • ${entry.dateLabel}" + if (entry.isAvailableNow) " • Verfügbar" else "" + if (entry.isManual) " • Manuell" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = palette.accent400
                         )
                         if (entry.synopsis.isNotBlank()) {
                             Text(entry.synopsis, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, maxLines = 2)
+                        }
+                    }
+                    if (entry.isManual) {
+                        EntenSecondaryButton(
+                            onClick = { onDeleteManualSeries(entry.id) },
+                            testTag = "calendar_del_${entry.id}"
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Manuellen Eintrag löschen", modifier = Modifier.size(16.dp))
                         }
                     }
                     EntenSecondaryButton(
@@ -406,6 +514,10 @@ fun SmartHomeTvScreen(
     state: EntenUiState,
     onRefresh: () -> Unit,
     onCommand: (String, Int?, Boolean?, Boolean?) -> Unit,
+    onSaveConfig: (Boolean, Boolean, String, String, String) -> Unit = { _, _, _, _, _ -> },
+    onRevealToken: () -> Unit = {},
+    onHideToken: () -> Unit = {},
+    onRotateToken: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
@@ -516,6 +628,16 @@ fun SmartHomeTvScreen(
                         ) { Text("Lauter +10 %") }
                     }
                 }
+            }
+            item {
+                SmartHomeAdminConfigPanel(
+                    snapshot = sh,
+                    revealedToken = state.smartHomeRevealedToken,
+                    onSaveConfig = onSaveConfig,
+                    onRevealToken = onRevealToken,
+                    onHideToken = onHideToken,
+                    onRotateToken = onRotateToken
+                )
             }
             if (sh.recentLogs.isNotEmpty()) {
                 item { Text("Letzte Befehle", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary) }
@@ -770,6 +892,127 @@ fun LoginNasTvScreen(
                     color = palette.statusOnline
                 )
             }
+        }
+
+        // QR-Code-Handy-Eingabe (nutzt den bestehenden LocalMediaProxyServer /tv-remote)
+        val appContext = LocalContext.current.applicationContext
+        val qrProxyServer = remember(appContext) { LocalMediaProxyServer(appContext.cacheDir) }
+        var qrActive by remember { mutableStateOf(false) }
+        var qrUrl by remember { mutableStateOf("") }
+        var qrCode by remember { mutableStateOf("") }
+        var qrTargetField by remember { mutableStateOf("password") } // server | username | password
+        var qrStatus by remember { mutableStateOf<String?>(null) }
+
+        DisposableEffect(qrProxyServer) {
+            onDispose {
+                qrActive = false
+                runCatching { qrProxyServer.stop() }
+            }
+        }
+
+        LaunchedEffect(qrActive, qrCode) {
+            if (!qrActive || qrCode.isBlank()) return@LaunchedEffect
+            var lastSeq = 0L
+            while (qrActive) {
+                val raw = withContext(Dispatchers.IO) {
+                    runCatching { qrProxyServer.pollTvRemoteEvents(qrCode, lastSeq) }.getOrNull()
+                }
+                if (!raw.isNullOrBlank()) {
+                    val events = runCatching { JSONObject(raw).optJSONArray("events") }.getOrNull()
+                    if (events != null) {
+                        for (i in 0 until events.length()) {
+                            val ev = events.optJSONObject(i) ?: continue
+                            val seq = ev.optLong("seq", lastSeq)
+                            if (seq > lastSeq) lastSeq = seq
+                            val txt = ev.optString("text", "")
+                            if (ev.has("text")) {
+                                when (qrTargetField) {
+                                    "server" -> serverUrl = txt
+                                    "username" -> username = txt
+                                    else -> password = txt
+                                }
+                                qrStatus = "Eingabe vom Smartphone für „${when (qrTargetField) { "server" -> "Server-URL"; "username" -> "Benutzername"; else -> "Passwort" }}“ übernommen."
+                            }
+                            if (ev.optString("action") == "clear") {
+                                when (qrTargetField) {
+                                    "server" -> serverUrl = ""
+                                    "username" -> username = ""
+                                    else -> password = ""
+                                }
+                            }
+                        }
+                    }
+                }
+                delay(900L)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = palette.accent400, modifier = Modifier.size(22.dp))
+                    Text("Mit Smartphone eingeben (QR-Code)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                }
+                EntenSecondaryButton(
+                    onClick = {
+                        if (qrActive) {
+                            qrActive = false
+                            qrUrl = ""
+                            qrCode = ""
+                            runCatching { qrProxyServer.stop() }
+                        } else {
+                            val res = runCatching { JSONObject(qrProxyServer.createTvRemoteSession()) }.getOrNull()
+                            if (res != null && res.optBoolean("ok", false)) {
+                                qrCode = res.optString("code", "")
+                                qrUrl = res.optString("remoteUrl", "")
+                                qrActive = qrUrl.isNotBlank()
+                                qrStatus = "QR-Code im Heimnetz scannen und Text direkt senden."
+                            } else {
+                                qrStatus = res?.optString("error", "QR-Sitzung konnte nicht gestartet werden.") ?: "QR-Sitzung fehlgeschlagen."
+                            }
+                        }
+                    },
+                    testTag = "login_qr_toggle_button"
+                ) {
+                    Text(if (qrActive) "QR schließen" else "QR-Code anzeigen")
+                }
+            }
+
+            if (qrActive && qrUrl.isNotBlank()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    QrCodeImage(content = qrUrl, size = 168.dp, contentDescriptionText = "QR-Code für TV-Fernbedienung")
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+                        Text("Kopplungscode: $qrCode", style = MaterialTheme.typography.titleMedium, color = palette.accent400)
+                        Text("Ziel-Eingabefeld wählen:", style = MaterialTheme.typography.labelLarge, color = palette.textPrimary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("username" to "Benutzer", "password" to "Passwort", "server" to "Server-URL").forEach { (id, lbl) ->
+                                TvFocusCard(
+                                    onClick = { qrTargetField = id },
+                                    testTag = "qr_target_$id",
+                                    containerColor = if (qrTargetField == id) palette.accent400 else palette.surfaceElevated,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(lbl, color = if (qrTargetField == id) palette.onAccent else palette.textPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                        Text(qrUrl, style = MaterialTheme.typography.labelSmall, color = palette.textMuted, maxLines = 2)
+                    }
+                }
+            }
+            qrStatus?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary) }
         }
 
         // Detaillierter Import-Bericht (SharedPreferences, SecureVaultHelper & WebView-localStorage)
