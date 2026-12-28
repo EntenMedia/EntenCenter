@@ -7,7 +7,7 @@
 - [ ] A2: Test-Debug-APK ohne eingecheckten Schlüssel baubar; stabile Signatur über Secret `DEBUG_KEYSTORE_BASE64` — *umgesetzt, Secret & GitHub-Run noch offen*
 - [ ] A3: Release-APK unsigniert via `gradle/ci-unsigned-release.init.gradle` und Signierung ausschließlich per `apksigner` + `lineage` (kein `my-upload-key.jks`, kein `STORE_PASSWORD`) — *umgesetzt, GitHub-Run noch offen*
 - [ ] A4: Test-Debug-APK als Workflow-Artefakt (`EntenCenter-debug-apk`) hochgeladen — *umgesetzt, GitHub-Run noch offen*
-- [ ] A5: Unit-Tests (`:app:testDebugUnitTest`) im Workflow ausgeführt & Test-Report hochgeladen — *lokal grün (6/6), GitHub-Run noch offen*
+- [ ] A5: Unit-Tests (`:app:testDebugUnitTest`) im Workflow ausgeführt & Test-Report hochgeladen — *lokal grün (10/10), GitHub-Run noch offen*
 
 ## B) Funktionen & Parität mit EntenCenter2
 - [ ] B6: Serienkalender (`/api/nas/calendar` inkl. Internet-Update, Online-Suche, Manuell hinzufügen/löschen), Filmstarts (`/api/nas/filmstarts`) & Smart Home (`/api/nas/smarthome`, `/command`, `/config`, maskierter Token & Rotation) mit echten NAS-Daten — *umgesetzt, Live-NAS- & TV-Test offen*

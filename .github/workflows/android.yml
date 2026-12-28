@@ -28,6 +28,9 @@ jobs:
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          if [ -d "$SDK_ROOT/platforms/android-37.0" ] && [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
           BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
           echo "BUILD_TOOLS_DIR=$BUILD_TOOLS_DIR" >> "$GITHUB_ENV"
           echo "$BUILD_TOOLS_DIR" >> "$GITHUB_PATH"
@@ -66,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             echo "Stabiler Debug-Signaturschlüssel aus GitHub Secret DEBUG_KEYSTORE_BASE64 geladen."
           else
             keytool -genkeypair -v \
@@ -91,11 +94,11 @@ jobs:
             echo "app/google-services.json ist im Repository vorhanden."
             echo "CREATED_GOOGLE_SERVICES_JSON=false" >> "$GITHUB_ENV"
           elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > app/google-services.json
             echo "app/google-services.json aus GitHub Secret GOOGLE_SERVICES_JSON_BASE64 geladen."
             echo "CREATED_GOOGLE_SERVICES_JSON=true" >> "$GITHUB_ENV"
           else
-            echo "::notice::app/google-services.json fehlt — Firebase AI Logic ist in dieser CI-APK deaktiviert. Für vollständige Builds das Secret GOOGLE_SERVICES_JSON_BASE64 hinterlegen."
+            echo "Hinweis: app/google-services.json fehlt — Firebase AI Logic ist in dieser CI-APK deaktiviert. Für vollständige Builds ohne Warnung das Secret GOOGLE_SERVICES_JSON_BASE64 hinterlegen."
             echo "CREATED_GOOGLE_SERVICES_JSON=false" >> "$GITHUB_ENV"
           fi
 
@@ -147,9 +150,9 @@ jobs:
           OLD_KS="${RUNNER_TEMP}/old-release.p12"
           NEW_KS="${RUNNER_TEMP}/new-release.p12"
           LINEAGE="${RUNNER_TEMP}/signing.lineage"
-          printf '%s' "$OLD_KEYSTORE_BASE64" | base64 -d > "$OLD_KS"
-          printf '%s' "$NEW_KEYSTORE_BASE64" | base64 -d > "$NEW_KS"
-          printf '%s' "$SIGNING_LINEAGE_BASE64" | base64 -d > "$LINEAGE"
+          printf '%s' "$OLD_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$OLD_KS"
+          printf '%s' "$NEW_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$NEW_KS"
+          printf '%s' "$SIGNING_LINEAGE_BASE64" | tr -d '[:space:]' | base64 -d > "$LINEAGE"
 
           RAW_APK="$(ls -1 app/build/outputs/apk/release/*.apk | head -n 1)"
           ALIGNED_APK="${RUNNER_TEMP}/EntenCenter-aligned.apk"
