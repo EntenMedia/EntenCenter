@@ -79,7 +79,8 @@ data class EntenUiState(
     val visionBitmap: Bitmap? = null,
     val isAnalyzingVision: Boolean = false,
     val visionResult: String? = null,
-    val visionError: String? = null
+    val visionError: String? = null,
+    val migrationReport: com.example.data.MigrationReport? = null
 )
 
 class EntenAppViewModel(application: Application) : AndroidViewModel(application) {
@@ -98,7 +99,8 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 isDemoMode = prefsStore.readSavedServerUrl().isBlank()
             ),
             hasLegacyVault = prefsStore.readHasLegacyVault(),
-            bookmarksByMediaId = prefsStore.loadAllBookmarks()
+            bookmarksByMediaId = prefsStore.loadAllBookmarks(),
+            migrationReport = com.example.data.LegacyMigrationManager(application, prefsStore).loadCombinedReport()
         )
     )
     val uiState: StateFlow<EntenUiState> = _uiState.asStateFlow()
@@ -138,6 +140,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         val migratedUrl = prefsStore.readSavedServerUrl()
         val migratedUser = prefsStore.readActiveUserLabel()
         val migratedPrefs = prefsStore.loadPreferences()
+        val combinedReport = com.example.data.LegacyMigrationManager(getApplication(), prefsStore).loadCombinedReport() ?: report
         _uiState.update { state ->
             state.copy(
                 preferences = migratedPrefs,
@@ -148,8 +151,9 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 ),
                 hasLegacyVault = prefsStore.readHasLegacyVault(),
                 mediaItems = applyProgressToList(state.mediaItems),
+                migrationReport = combinedReport,
                 statusBanner = if (report.succeeded && report.migratedItems.isNotEmpty()) {
-                    "Daten aus EntenCenter2 übernommen (${report.migratedItems.size} Bereiche)."
+                    "Daten aus EntenCenter2 übernommen (${combinedReport.migratedItems.size} Punkte)."
                 } else {
                     state.statusBanner
                 }
@@ -157,6 +161,33 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         }
         if (migratedUrl.isNotBlank()) {
             connectAndSyncNas(migratedUrl)
+        }
+    }
+
+    fun runNativeMigrationNow() {
+        val manager = com.example.data.LegacyMigrationManager(getApplication(), prefsStore)
+        val report = manager.migrateNativeSources()
+        val combined = manager.loadCombinedReport() ?: report
+        val url = prefsStore.readSavedServerUrl()
+        _uiState.update { state ->
+            state.copy(
+                preferences = prefsStore.loadPreferences(),
+                nasStatus = state.nasStatus.copy(
+                    serverUrl = url,
+                    activeUser = prefsStore.readActiveUserLabel(),
+                    isDemoMode = url.isBlank()
+                ),
+                hasLegacyVault = prefsStore.readHasLegacyVault(),
+                migrationReport = combined,
+                statusBanner = if (report.succeeded) {
+                    "SharedPreferences & Tresor geprüft (${report.migratedItems.size} übernommen)."
+                } else {
+                    "Übernahme unvollständig: ${report.error ?: "siehe Detailbericht"}"
+                }
+            )
+        }
+        if (url.isNotBlank() && report.migratedItems.any { it.contains("Fallback-NAS-URL") }) {
+            connectAndSyncNas(url)
         }
     }
 

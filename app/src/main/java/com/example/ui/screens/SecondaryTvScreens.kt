@@ -16,12 +16,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.Icon
@@ -380,6 +383,7 @@ fun AdminTvScreen(
 fun LoginNasTvScreen(
     state: EntenUiState,
     onConnect: (String, String) -> Unit,
+    onRunMigration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
@@ -390,6 +394,7 @@ fun LoginNasTvScreen(
         modifier = modifier
             .fillMaxSize()
             .background(palette.bg)
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -472,6 +477,79 @@ fun LoginNasTvScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.statusOnline
                 )
+            }
+        }
+
+        // Detaillierter Import-Bericht (SharedPreferences & SecureVaultHelper)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = palette.accent400,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Datenübernahme-Bericht (EntenCenter2)",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary
+                    )
+                }
+                EntenSecondaryButton(
+                    onClick = onRunMigration,
+                    testTag = "login_run_migration_button"
+                ) {
+                    Text("Jetzt übernehmen")
+                }
+            }
+
+            val report = state.migrationReport
+            if (report == null) {
+                Text(
+                    text = "Noch kein Übernahme-Bericht gespeichert. Tippe auf „Jetzt übernehmen“, um SharedPreferences und den SecureVaultHelper-Tresor erneut auszulesen.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textSecondary
+                )
+            } else {
+                Text(
+                    text = if (report.succeeded) {
+                        "Status: Erfolgreich (${report.migratedItems.size} übernommen, ${report.unmigratableItems.size} Hinweise)"
+                    } else {
+                        "Status: Unvollständig — ${report.error ?: "Neuversuch beim nächsten Start"}"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (report.succeeded) palette.statusOnline else palette.statusError
+                )
+                if (report.migratedItems.isNotEmpty()) {
+                    Text("Übernommene Werte:", style = MaterialTheme.typography.labelLarge, color = palette.accent300)
+                    report.migratedItems.forEach { entry ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = palette.statusOnline, modifier = Modifier.size(16.dp))
+                            Text(entry, style = MaterialTheme.typography.bodyMedium, color = palette.textPrimary)
+                        }
+                    }
+                }
+                if (report.unmigratableItems.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text("Nicht übernommen / Hinweise:", style = MaterialTheme.typography.labelLarge, color = palette.accent400)
+                    report.unmigratableItems.forEach { entry ->
+                        Text("• $entry", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    }
+                }
             }
         }
     }

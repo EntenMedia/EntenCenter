@@ -322,6 +322,7 @@ class EntenPrefsStore(context: Context) {
         const val KEY_MIGRATED_USER_PREFS_RAW = "migrated_user_prefs_raw_v1"
         const val KEY_MIGRATED_DEVICE_ID = "migrated_device_id_v1"
         const val KEY_MIGRATED_HERO_AUTOPLAY = "migrated_hero_slider_autoplay_v1"
+        const val KEY_MIGRATED_NATIVE_REPORT_JSON = "migrated_native_report_v1"
         const val KEY_MIGRATED_REPORT_JSON = "migrated_report_v1"
     }
 }

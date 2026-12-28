@@ -50,36 +50,140 @@ class LegacyMigrationManager(
         val unmigratable = mutableListOf<String>()
 
         val serverUrl = prefsStore.readSavedServerUrl()
-        if (serverUrl.isNotBlank()) migrated.add("NAS-Server-URL (entencenter_prefs)")
-        if (prefsStore.readPreferredAltPort() > 0) migrated.add("Alternativ-Port (entencenter_prefs)")
-        if (prefsStore.readSharedCertPem().isNotBlank()) migrated.add("NAS-Zertifikat PEM (entencenter_prefs)")
-        migrated.add("TLS- & TV-Zurück-Taste-Einstellungen (entencenter_prefs)")
+        if (serverUrl.isNotBlank()) {
+            migrated.add("saved_server_url: $serverUrl")
+        } else {
+            unmigratable.add("saved_server_url (entencenter_prefs): leer / nicht gesetzt")
+        }
+
+        val altPort = prefsStore.readPreferredAltPort()
+        if (altPort > 0) {
+            migrated.add("preferred_alt_port: $altPort")
+        }
+
+        if (prefsStore.readSharedCertPem().isNotBlank()) {
+            migrated.add("shared_nas_cert_pem: vorhanden (Inhalt nicht im Protokoll ausgegeben)")
+        }
+
+        if (prefsStore.readOnboardingBuffer().isNotBlank()) {
+            migrated.add("onboarding_buffer_v1: vorhanden")
+        }
+
+        val allowTls = prefsStore.readAllowLocalSelfSignedTls()
+        migrated.add("allow_local_self_signed_tls: $allowTls")
+
+        val backLongPress = prefsStore.readTvBackLongPressEnabled()
+        migrated.add("tv_back_long_press_enabled: $backLongPress")
+
+        val storageConsent = prefsStore.readStorageConsentGranted()
+        migrated.add("device_storage_consent_granted: $storageConsent")
+
+        val lastVersion = prefsStore.readLastLaunchedVersion()
+        if (lastVersion.isNotBlank()) {
+            migrated.add("last_launched_app_version_v1: $lastVersion")
+        }
 
         // Android-Keystore-Tresor (AES-256-GCM) direkt auslesen ohne alte Daten anzufassen
+        val hasRawVault = prefsStore.readHasLegacyVault()
         val vaultRaw = runCatching { vaultLoader(context) }.getOrDefault("")
-        if (vaultRaw.isNotBlank()) {
-            runCatching {
-                val obj = JSONObject(vaultRaw)
-                val entries = obj.optJSONArray("entries")
-                val entryCount = entries?.length() ?: 0
-                migrated.add("Verschlüsselter NAS-Tresor ($entryCount Einträge, SecureVaultHelper)")
-                if (serverUrl.isBlank() && entries != null && entries.length() > 0) {
-                    val first = entries.optJSONObject(0)
-                    val host = first?.optString("host", "").orEmpty().trim()
-                    val port = first?.optString("port", "").orEmpty().trim()
-                    val useTls = first?.optBoolean("useTls", false) == true
-                    if (host.isNotBlank()) {
-                        val scheme = if (useTls) "https" else "http"
-                        val candidate = if (port.isNotBlank()) "$scheme://$host:$port" else "$scheme://$host"
-                        prefsStore.saveServerUrl(candidate)
-                        migrated.add("Fallback-NAS-URL aus Tresor übernommen")
+        var vaultError: String? = null
+        when {
+            !hasRawVault && vaultRaw.isBlank() -> {
+                unmigratable.add("entencenter_secure_vault (multi_nas_vault_v1): kein Tresor vorhanden")
+            }
+            hasRawVault && vaultRaw.isBlank() -> {
+                vaultError = "SecureVaultHelper konnte multi_nas_vault_v1 nicht entschlüsseln."
+                unmigratable.add("entencenter_secure_vault (multi_nas_vault_v1): Entschlüsselung fehlgeschlagen (Android-Keystore)")
+            }
+            else -> {
+                runCatching {
+                    val obj = JSONObject(vaultRaw)
+                    val entries = obj.optJSONArray("entries")
+                    val entryCount = entries?.length() ?: 0
+                    val secretsCount = obj.optJSONObject("secrets")?.length() ?: 0
+                    val updatedAt = obj.optString("updatedAt", "").trim()
+                    val meta = if (updatedAt.isNotBlank()) ", Stand $updatedAt" else ""
+                    migrated.add(
+                        "SecureVaultHelper (multi_nas_vault_v1): entschlüsselt ($entryCount NAS-Einträge, $secretsCount verschlüsselte Secrets$meta)"
+                    )
+                    if (serverUrl.isBlank() && entries != null && entries.length() > 0) {
+                        val first = entries.optJSONObject(0)
+                        val host = first?.optString("host", "").orEmpty().trim()
+                        val port = first?.optString("port", "").orEmpty().trim()
+                        val useTls = first?.optBoolean("useTls", false) == true
+                        if (host.isNotBlank()) {
+                            val scheme = if (useTls) "https" else "http"
+                            val candidate = if (port.isNotBlank()) "$scheme://$host:$port" else "$scheme://$host"
+                            prefsStore.saveServerUrl(candidate)
+                            migrated.add("Fallback-NAS-URL aus Tresor übernommen: $candidate")
+                        }
                     }
+                }.onFailure {
+                    vaultError = "Tresor-JSON nicht lesbar: ${it.localizedMessage ?: it.javaClass.simpleName}"
+                    unmigratable.add("entencenter_secure_vault (multi_nas_vault_v1): JSON nicht lesbar")
                 }
-            }.onFailure {
-                unmigratable.add("Tresor-Inhalt (entencenter_secure_vault): JSON nicht lesbar")
             }
         }
-        return MigrationReport(succeeded = true, migratedItems = migrated, unmigratableItems = unmigratable)
+
+        val report = MigrationReport(
+            succeeded = vaultError == null,
+            migratedItems = migrated,
+            unmigratableItems = unmigratable,
+            error = vaultError
+        )
+        prefsStore.saveMigratedJson(EntenPrefsStore.KEY_MIGRATED_NATIVE_REPORT_JSON, serializeReport(report))
+        return report
+    }
+
+    fun loadCombinedReport(): MigrationReport? {
+        val native = parseSavedReport(prefsStore.readMigratedJson(EntenPrefsStore.KEY_MIGRATED_NATIVE_REPORT_JSON))
+        val web = parseSavedReport(prefsStore.readMigratedJson(EntenPrefsStore.KEY_MIGRATED_REPORT_JSON))
+        if (native == null && web == null) return null
+        val migrated = buildList {
+            native?.migratedItems?.let(::addAll)
+            web?.migratedItems?.let(::addAll)
+        }
+        val unmigratable = buildList {
+            native?.unmigratableItems?.let(::addAll)
+            web?.unmigratableItems?.let(::addAll)
+        }
+        val ok = (native?.succeeded ?: true) && (web?.succeeded ?: true)
+        val err = listOfNotNull(native?.error, web?.error).joinToString(" | ").ifBlank { null }
+        return MigrationReport(
+            succeeded = ok,
+            migratedItems = migrated,
+            unmigratableItems = unmigratable,
+            error = err
+        )
+    }
+
+    private fun serializeReport(report: MigrationReport): String =
+        JSONObject()
+            .put("succeeded", report.succeeded)
+            .put("migrated", JSONArray(report.migratedItems))
+            .put("unmigratable", JSONArray(report.unmigratableItems))
+            .apply { if (!report.error.isNullOrBlank()) put("error", report.error) }
+            .toString()
+
+    private fun parseSavedReport(raw: String): MigrationReport? {
+        if (raw.isBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val migArr = obj.optJSONArray("migrated")
+            val unArr = obj.optJSONArray("unmigratable")
+            val migrated = buildList {
+                if (migArr != null) for (i in 0 until migArr.length()) add(migArr.optString(i))
+            }.filter { it.isNotBlank() }
+            val unmigratable = buildList {
+                if (unArr != null) for (i in 0 until unArr.length()) add(unArr.optString(i))
+            }.filter { it.isNotBlank() }
+            MigrationReport(
+                succeeded = obj.optBoolean("succeeded", false),
+                migratedItems = migrated,
+                unmigratableItems = unmigratable,
+                error = obj.optString("error", "").ifBlank { null }
+            )
+        }.getOrNull()
     }
 
     /**

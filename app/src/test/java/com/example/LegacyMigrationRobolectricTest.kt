@@ -12,6 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -38,8 +39,15 @@ class LegacyMigrationRobolectricTest {
             .putInt(EntenPrefsStore.KEY_PREFERRED_ALT_PORT, 3443)
             .putBoolean(EntenPrefsStore.KEY_ALLOW_LOCAL_SELF_SIGNED_TLS, false)
             .putBoolean(EntenPrefsStore.KEY_TV_BACK_LONG_PRESS_ENABLED, false)
+            .putBoolean(EntenPrefsStore.KEY_STORAGE_CONSENT_GRANTED, true)
+            .putString(EntenPrefsStore.KEY_ONBOARDING_BUFFER, "{\"step\":\"done\"}")
             .putString(EntenPrefsStore.KEY_SHARED_CERT_PEM, "-----BEGIN CERT-----\nABC\n-----END CERT-----")
             .putString(EntenPrefsStore.KEY_LAST_LAUNCHED_APP_VERSION, "2.4.1")
+            .commit()
+
+        val vaultPrefs = ctx.getSharedPreferences(EntenPrefsStore.PREFS_VAULT, Context.MODE_PRIVATE)
+        vaultPrefs.edit()
+            .putString(EntenPrefsStore.KEY_MULTI_NAS_VAULT, "enc:v1:mockIv:mockCipher")
             .commit()
 
         val vaultJson = JSONObject()
@@ -53,6 +61,13 @@ class LegacyMigrationRobolectricTest {
                         .put("useTls", false)
                 )
             )
+            .put(
+                "secrets",
+                JSONObject()
+                    .put("nas-1:pass", "enc:v1:iv1:ct1")
+                    .put("__saved_nas_profile__:secret", "enc:v1:iv2:ct2")
+            )
+            .put("updatedAt", "2026-12-20T18:00:00Z")
             .toString()
 
         val store = EntenPrefsStore(ctx)
@@ -66,8 +81,12 @@ class LegacyMigrationRobolectricTest {
         // 2. Native Quellen migrieren
         val nativeReport = manager.migrateNativeSources()
         assertTrue(nativeReport.succeeded)
-        assertTrue(nativeReport.migratedItems.any { it.contains("NAS-Server-URL") })
-        assertTrue(nativeReport.migratedItems.any { it.contains("1 Einträge") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("saved_server_url: http://192.168.178.55:3000") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("preferred_alt_port: 3443") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("shared_nas_cert_pem: vorhanden") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("onboarding_buffer_v1: vorhanden") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("device_storage_consent_granted: true") })
+        assertTrue(nativeReport.migratedItems.any { it.contains("1 NAS-Einträge, 2 verschlüsselte Secrets") })
 
         // 3. Einmalige WebView-localStorage-Payload simulieren
         val webPayload = JSONObject()
@@ -149,6 +168,17 @@ class LegacyMigrationRobolectricTest {
         assertTrue(webReport.succeeded)
         assertTrue(store.isWebViewMigrationDone())
 
+        val combined = manager.loadCombinedReport()
+        assertNotNull(combined)
+        assertTrue(combined!!.succeeded)
+        assertTrue(combined.migratedItems.size >= nativeReport.migratedItems.size + webReport.migratedItems.size)
+
+        println("=== IMPORT-REPORT (SIMULIERTES UPDATE) ===")
+        println("STATUS: OK (${combined.migratedItems.size} uebernommen, ${combined.unmigratableItems.size} Hinweise)")
+        combined.migratedItems.forEach { println("  [OK] $it") }
+        combined.unmigratableItems.forEach { println("  [HINWEIS] $it") }
+        println("=========================================")
+
         // 4. Prüfen: Alle Werte korrekt nativ übernommen
         assertEquals("http://192.168.178.55:3000", store.readSavedServerUrl())
         assertEquals("Marc", store.readActiveUserLabel())
@@ -182,6 +212,31 @@ class LegacyMigrationRobolectricTest {
         assertEquals(3443, legacyPrefs.getInt(EntenPrefsStore.KEY_PREFERRED_ALT_PORT, 0))
         assertEquals("2.4.1", legacyPrefs.getString(EntenPrefsStore.KEY_LAST_LAUNCHED_APP_VERSION, null))
         assertTrue(legacyPrefs.getString(EntenPrefsStore.KEY_SHARED_CERT_PEM, "").orEmpty().contains("CERT"))
+        assertEquals("enc:v1:mockIv:mockCipher", vaultPrefs.getString(EntenPrefsStore.KEY_MULTI_NAS_VAULT, null))
+    }
+
+    @Test
+    fun `vault decryption failure is reported accurately and does not lose raw vault`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val vaultPrefs = ctx.getSharedPreferences(EntenPrefsStore.PREFS_VAULT, Context.MODE_PRIVATE)
+        vaultPrefs.edit()
+            .putString(EntenPrefsStore.KEY_MULTI_NAS_VAULT, "enc:v1:badIv:badCt")
+            .commit()
+
+        val store = EntenPrefsStore(ctx)
+        val manager = LegacyMigrationManager(
+            context = ctx,
+            prefsStore = store,
+            encryptor = fakeEncrypt,
+            vaultLoader = { "" } // simuliert fehlgeschlagene Keystore-Entschlüsselung
+        )
+
+        val report = manager.migrateNativeSources()
+        assertFalse(report.succeeded)
+        assertNotNull(report.error)
+        assertTrue(report.unmigratableItems.any { it.contains("Entschlüsselung fehlgeschlagen") })
+        // Alter Roh-Tresor bleibt unverändert
+        assertEquals("enc:v1:badIv:badCt", vaultPrefs.getString(EntenPrefsStore.KEY_MULTI_NAS_VAULT, null))
     }
 
     @Test
@@ -239,5 +294,6 @@ class LegacyMigrationRobolectricTest {
         val report = manager.migrateNativeSources()
         assertTrue(report.succeeded)
         assertEquals("https://nas.home.local:3443", store.readSavedServerUrl())
+        assertTrue(report.migratedItems.any { it.contains("Fallback-NAS-URL aus Tresor übernommen: https://nas.home.local:3443") })
     }
 }

@@ -353,7 +353,8 @@ private fun EntenCenterRootShell(
                         )
                         EntenRoute.LOGIN -> LoginNasTvScreen(
                             state = state,
-                            onConnect = { u, url -> viewModel.saveUserAndConnect(u, url) }
+                            onConnect = { u, url -> viewModel.saveUserAndConnect(u, url) },
+                            onRunMigration = { viewModel.runNativeMigrationNow() }
                         )
                         EntenRoute.PLAYER -> Unit
                     }
