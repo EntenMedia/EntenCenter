@@ -1,0 +1,17 @@
+// Nur für GitHub Actions (`--init-script gradle/ci-unsigned-release.init.gradle`).
+// Lässt app/build.gradle.kts (für AI Studio) unverändert, baut aber die Release-APK
+// garantiert unsigniert, damit sie im Workflow ausschließlich per `apksigner` + `lineage`
+// signiert wird (kein my-upload-key.jks und kein STORE_PASSWORD nötig).
+allprojects { proj ->
+    proj.plugins.withId("com.android.application") {
+        proj.afterEvaluate {
+            def androidExt = proj.extensions.findByName("android")
+            if (androidExt != null) {
+                def releaseBuildType = androidExt.buildTypes.findByName("release")
+                if (releaseBuildType != null) {
+                    releaseBuildType.signingConfig = null
+                }
+            }
+        }
+    }
+}

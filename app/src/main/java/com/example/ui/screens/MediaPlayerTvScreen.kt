@@ -336,6 +336,17 @@ fun MediaPlayerTvScreen(
         lastLoadedItem = mediaItem
 
         exoPlayer.setPlaybackSpeed(settings.playbackSpeed)
+        exoPlayer.volume = settings.volume.coerceIn(0f, 1f)
+        if (settings.preferredAudioLang.isNotBlank() || settings.preferredSubtitleLang.isNotBlank()) {
+            val builder = exoPlayer.trackSelectionParameters.buildUpon()
+            if (settings.preferredAudioLang.isNotBlank()) {
+                builder.setPreferredAudioLanguage(settings.preferredAudioLang)
+            }
+            if (settings.preferredSubtitleLang.isNotBlank()) {
+                builder.setPreferredTextLanguage(settings.preferredSubtitleLang)
+            }
+            exoPlayer.trackSelectionParameters = builder.build()
+        }
         if (!mediaItem.streamUrl.isNullOrBlank()) {
             exoPlayer.setMediaItem(MediaItem.fromUri(mediaItem.streamUrl))
             exoPlayer.prepare()

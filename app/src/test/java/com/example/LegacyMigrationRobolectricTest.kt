@@ -296,4 +296,115 @@ class LegacyMigrationRobolectricTest {
         assertEquals("https://nas.home.local:3443", store.readSavedServerUrl())
         assertTrue(report.migratedItems.any { it.contains("Fallback-NAS-URL aus Tresor übernommen: https://nas.home.local:3443") })
     }
+
+    @Test
+    fun `design2 is detected via silver-glass theme, customTheme activeFor, and earlyTheme designVariant`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = EntenPrefsStore(ctx)
+        val manager = LegacyMigrationManager(ctx, store, fakeEncrypt) { "" }
+
+        // Fall 1: silver-glass in entencenter_user_preferences
+        val p1 = JSONObject().put(
+            "entencenter_user_preferences",
+            JSONObject().put("theme", "silver-glass").toString()
+        )
+        assertTrue(manager.applyWebStoragePayload(p1).succeeded)
+        assertEquals(HomeDesignId.DESIGN_2, store.loadPreferences().homeDesign)
+
+        // Fall 2: customTheme.activeFor == "design2"
+        val p2 = JSONObject().put(
+            "entencenter_user_preferences",
+            JSONObject()
+                .put("theme", "cinema-amber")
+                .put("customTheme", JSONObject().put("activeFor", "design2"))
+                .toString()
+        )
+        assertTrue(manager.applyWebStoragePayload(p2).succeeded)
+        assertEquals(HomeDesignId.DESIGN_2, store.loadPreferences().homeDesign)
+
+        // Fall 3: entencenter_early_theme_cache_v1.designVariant == "design2"
+        val p3 = JSONObject().put(
+            "entencenter_early_theme_cache_v1",
+            JSONObject().put("designVariant", "design2").toString()
+        )
+        assertTrue(manager.applyWebStoragePayload(p3).succeeded)
+        assertEquals(HomeDesignId.DESIGN_2, store.loadPreferences().homeDesign)
+    }
+
+    @Test
+    fun `all persisted player settings and scene bookmarks are migrated and unstored fields are disclosed`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val store = EntenPrefsStore(ctx)
+        val manager = LegacyMigrationManager(ctx, store, fakeEncrypt) { "" }
+
+        val userPrefs = JSONObject()
+            .put("playerNightMode", "voice")
+            .put("playerSubtitleSize", "xlarge")
+            .put("playerSubtitleBg", "box")
+            .put("playerSubtitleColor", "amber")
+            .put("playerEqualizerPreset", "cinema")
+            .put("playerControlsTimeoutSec", 7)
+            .put("playerSeekBackwardSec", 15)
+            .put("playerSeekForwardSec", 45)
+            .put("playerShowSkipIntro", false)
+            .put("playerAutoNextCountdownSec", 20)
+            .put("playerCrossfadeSec", 4)
+            .put("playerReplayGainEnabled", false)
+            .put("playerEndlessMixEnabled", false)
+            .put("playerBottomBarDisplayMode", "icons_only")
+            .put("audioPlayerMode", "external")
+            .put("playerVolume", 0.75)
+            .put("playbackRate", 1.25)
+            .put("preferredAudioLanguage", "de")
+            .put("preferredSubtitleLanguage", "en")
+
+        val bookmarks = JSONObject().put(
+            "entencenter_bookmarks_movie-99",
+            JSONArray().put(
+                JSONObject()
+                    .put("id", "bm-ec2-1")
+                    .put("timeSec", 123.5)
+                    .put("label", "Lieblingsszene")
+            ).toString()
+        )
+
+        val payload = JSONObject()
+            .put("entencenter_user_preferences", userPrefs.toString())
+            .put("__bookmarks", bookmarks)
+
+        val report = manager.applyWebStoragePayload(payload)
+        assertTrue(report.succeeded)
+
+        val ps = store.loadPreferences().playerSettings
+        assertEquals("voice", ps.nightMode)
+        assertEquals("xlarge", ps.subtitleSize)
+        assertEquals("box", ps.subtitleBackground)
+        assertEquals("amber", ps.subtitleColor)
+        assertEquals("Kino", ps.equalizerPreset)
+        assertEquals(7, ps.controlsTimeoutSec)
+        assertEquals(15, ps.seekBackwardSec)
+        assertEquals(45, ps.seekForwardSec)
+        assertFalse(ps.showSkipIntro)
+        assertEquals(20, ps.autoNextCountdownSec)
+        assertEquals(4, ps.crossfadeSec)
+        assertFalse(ps.replayGainEnabled)
+        assertFalse(ps.endlessMixEnabled)
+        assertTrue(ps.bottomBarIconsOnly)
+        assertEquals("external", ps.audioPlayerMode)
+        assertEquals(0.75f, ps.volume, 0.01f)
+        assertEquals(1.25f, ps.playbackSpeed, 0.01f)
+        assertEquals("de", ps.preferredAudioLang)
+        assertEquals("en", ps.preferredSubtitleLang)
+
+        val bm = store.loadAllBookmarks()["movie-99"]
+        assertNotNull(bm)
+        assertEquals(1, bm!!.size)
+        assertEquals(123_500L, bm.first().positionMs)
+        assertEquals("Lieblingsszene", bm.first().label)
+
+        assertTrue(
+            report.unmigratableItems.any { it.contains("Lautstärke") && it.contains("Ton-/Untertitelspur") }
+        )
+    }
 }
+

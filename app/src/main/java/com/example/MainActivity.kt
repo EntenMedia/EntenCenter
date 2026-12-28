@@ -307,12 +307,24 @@ private fun EntenCenterRootShell(
                             onToggleWatchlist = { viewModel.toggleWatchlist(it) }
                         )
                         EntenRoute.DOWNLOADS -> DownloadsTvScreen(state = state)
-                        EntenRoute.CALENDAR -> CalendarTvScreen()
-                        EntenRoute.FILMSTARTS -> FilmStartsTvScreen()
-                        EntenRoute.STATISTICS -> StatisticsTvScreen(state = state)
+                        EntenRoute.CALENDAR -> CalendarTvScreen(
+                            state = state,
+                            onRefresh = { viewModel.refreshCalendar() },
+                            onToggleFavorite = { id, fav -> viewModel.toggleCalendarFavorite(id, fav) }
+                        )
+                        EntenRoute.FILMSTARTS -> FilmStartsTvScreen(
+                            state = state,
+                            onRefresh = { viewModel.refreshFilmStarts() },
+                            onToggleFavorite = { id, fav -> viewModel.toggleFilmStartFavorite(id, fav) }
+                        )
+                        EntenRoute.STATISTICS -> StatisticsTvScreen(
+                            state = state,
+                            onRefresh = { viewModel.refreshStatistics() }
+                        )
                         EntenRoute.NOTIFICATIONS -> NotificationsTvScreen(
                             state = state,
-                            onMarkAllRead = { viewModel.clearNotificationsRead() }
+                            onMarkAllRead = { viewModel.clearNotificationsRead() },
+                            onRefresh = { viewModel.refreshNotifications() }
                         )
                         EntenRoute.ASSISTANT -> AssistantTvScreen(
                             state = state,
@@ -330,7 +342,13 @@ private fun EntenCenterRootShell(
                             onSelectBitmap = { viewModel.selectVisionBitmap(it) },
                             onAnalyze = { viewModel.analyzeVisionImage(it) }
                         )
-                        EntenRoute.SMARTHOME -> SmartHomeTvScreen()
+                        EntenRoute.SMARTHOME -> SmartHomeTvScreen(
+                            state = state,
+                            onRefresh = { viewModel.refreshSmartHome() },
+                            onCommand = { action, vol, muted, power ->
+                                viewModel.sendSmartHomeAction(action, vol, muted, power)
+                            }
+                        )
                         EntenRoute.PROFILE -> ProfileThemesTvScreen(
                             state = state,
                             onSelectTheme = { viewModel.updateThemePreset(it) },
@@ -353,7 +371,8 @@ private fun EntenCenterRootShell(
                         )
                         EntenRoute.LOGIN -> LoginNasTvScreen(
                             state = state,
-                            onConnect = { u, url -> viewModel.saveUserAndConnect(u, url) },
+                            onLogin = { u, p, url -> viewModel.loginWithPassword(u, p, url) },
+                            onReconnectWithToken = { u, url -> viewModel.saveUserAndConnect(u, url) },
                             onRunMigration = { viewModel.runNativeMigrationNow() }
                         )
                         EntenRoute.PLAYER -> Unit

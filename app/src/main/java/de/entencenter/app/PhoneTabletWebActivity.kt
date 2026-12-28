@@ -3926,5 +3926,37 @@ class PhoneTabletWebActivity : ComponentActivity() {
             runCatching { latch.await(1000L, TimeUnit.MILLISECONDS) }
             return copied.get()
         }
+
+        @Keep
+        @JavascriptInterface
+        fun installUpdateApkFromUrl(apkUrl: String?, fileName: String?): Boolean {
+            val cleanUrl = apkUrl?.trim().orEmpty()
+            val uri = runCatching { Uri.parse(cleanUrl) }.getOrNull() ?: return false
+            val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+            val allowedHost = host == "github.com" ||
+                host == "objects.githubusercontent.com" ||
+                host.endsWith(".githubusercontent.com")
+            if (!cleanUrl.startsWith("https://") || !allowedHost) {
+                return false
+            }
+            val safeFile = fileName?.trim().orEmpty().ifBlank { "EntenCenter-release.apk" }
+            val updater = com.example.data.AppUpdater(applicationContext)
+            Thread {
+                val result = kotlinx.coroutines.runBlocking {
+                    updater.downloadApk(cleanUrl, safeFile) { /* Progress optional */ }
+                }
+                mainHandler.post {
+                    result.onSuccess { file ->
+                        if (!updater.canRequestPackageInstalls()) {
+                            runCatching { startActivity(updater.buildInstallPermissionIntent()) }
+                        } else {
+                            updater.launchApkInstaller(file)
+                        }
+                    }
+                }
+            }.start()
+            return true
+        }
     }
 }
+

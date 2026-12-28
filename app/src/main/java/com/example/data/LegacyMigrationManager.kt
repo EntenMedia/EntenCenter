@@ -270,8 +270,108 @@ class LegacyMigrationManager(
                 val up = JSONObject(userPrefsRaw)
                 val themeRaw = up.optString("tvTheme", "").ifBlank { up.optString("theme", "") }
                 if (themeRaw.isNotBlank()) {
-                    prefs = prefs.copy(themePreset = ThemePresetId.fromId(themeRaw))
+                    val preset = ThemePresetId.fromId(themeRaw)
+                    prefs = prefs.copy(themePreset = preset)
+                    // Korrekte Erkennung für Design 2/3/4/5 auch anhand des aktiven EC2-Presets
+                    when (themeRaw) {
+                        "silver-glass" -> prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_2)
+                        "obsidian-gold" -> prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_3)
+                        "nachtviolett" -> prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_4)
+                        "design5" -> prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_5)
+                    }
                     prefsChanged = true
+                }
+                val customActiveFor = up.optJSONObject("customTheme")?.optString("activeFor", "").orEmpty()
+                when (customActiveFor) {
+                    "design2" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_2); prefsChanged = true }
+                    "design3" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_3); prefsChanged = true }
+                    "design5" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_5); prefsChanged = true }
+                }
+                // Alle gespeicherten Player-Einstellungen aus entencenter_user_preferences übernehmen
+                var ps = prefs.playerSettings
+                val migratedPlayerFields = mutableListOf<String>()
+                up.optString("playerNightMode", "").takeIf { it in listOf("off", "voice", "night") }?.let {
+                    ps = ps.copy(nightMode = it); migratedPlayerFields.add("Nachtmodus=$it")
+                }
+                up.optString("playerSubtitleSize", "").takeIf { it in listOf("small", "medium", "large", "xlarge") }?.let {
+                    ps = ps.copy(subtitleSize = it); migratedPlayerFields.add("UT-Größe=$it")
+                }
+                up.optString("playerSubtitleBg", "").takeIf { it in listOf("none", "soft", "dark", "box") }?.let {
+                    ps = ps.copy(subtitleBackground = it); migratedPlayerFields.add("UT-Hintergrund=$it")
+                }
+                up.optString("playerSubtitleColor", "").takeIf { it in listOf("white", "amber", "cyan") }?.let {
+                    ps = ps.copy(subtitleColor = it); migratedPlayerFields.add("UT-Farbe=$it")
+                }
+                up.optString("playerEqualizerPreset", "").takeIf { it.isNotBlank() }?.let { rawEq ->
+                    val mapped = when (rawEq.lowercase()) {
+                        "off", "flat" -> "Flat"
+                        "voice", "vocal", "speech" -> "Stimmen-Boost"
+                        "night" -> "Nachtmodus"
+                        "bass" -> "Bass-Boost"
+                        "cinema", "movie" -> "Kino"
+                        else -> rawEq
+                    }
+                    ps = ps.copy(equalizerPreset = mapped); migratedPlayerFields.add("EQ=$mapped")
+                }
+                if (up.has("playerControlsTimeoutSec")) {
+                    val t = up.optInt("playerControlsTimeoutSec", ps.controlsTimeoutSec).coerceIn(0, 60)
+                    ps = ps.copy(controlsTimeoutSec = t); migratedPlayerFields.add("HUD-Timeout=${t}s")
+                }
+                if (up.has("playerSeekBackwardSec")) {
+                    val s = up.optInt("playerSeekBackwardSec", ps.seekBackwardSec).coerceIn(5, 120)
+                    ps = ps.copy(seekBackwardSec = s); migratedPlayerFields.add("Zurück=${s}s")
+                }
+                if (up.has("playerSeekForwardSec")) {
+                    val s = up.optInt("playerSeekForwardSec", ps.seekForwardSec).coerceIn(5, 120)
+                    ps = ps.copy(seekForwardSec = s); migratedPlayerFields.add("Vor=${s}s")
+                }
+                if (up.has("playerShowSkipIntro")) {
+                    ps = ps.copy(showSkipIntro = up.optBoolean("playerShowSkipIntro", true))
+                    migratedPlayerFields.add("Intro-Überspringen=${ps.showSkipIntro}")
+                }
+                if (up.has("playerAutoNextCountdownSec")) {
+                    val c = up.optInt("playerAutoNextCountdownSec", ps.autoNextCountdownSec).coerceIn(0, 60)
+                    ps = ps.copy(autoNextCountdownSec = c); migratedPlayerFields.add("Auto-Next=${c}s")
+                }
+                if (up.has("playerCrossfadeSec")) {
+                    val cf = up.optInt("playerCrossfadeSec", ps.crossfadeSec).coerceIn(0, 12)
+                    ps = ps.copy(crossfadeSec = cf); migratedPlayerFields.add("Crossfade=${cf}s")
+                }
+                if (up.has("playerReplayGainEnabled")) {
+                    ps = ps.copy(replayGainEnabled = up.optBoolean("playerReplayGainEnabled", true))
+                    migratedPlayerFields.add("ReplayGain=${ps.replayGainEnabled}")
+                }
+                if (up.has("playerEndlessMixEnabled")) {
+                    ps = ps.copy(endlessMixEnabled = up.optBoolean("playerEndlessMixEnabled", true))
+                    migratedPlayerFields.add("Endlos-Mix=${ps.endlessMixEnabled}")
+                }
+                up.optString("playerBottomBarDisplayMode", "").takeIf { it.isNotBlank() }?.let { mode ->
+                    ps = ps.copy(bottomBarIconsOnly = mode == "icons_only")
+                    migratedPlayerFields.add("Player-Leiste=$mode")
+                }
+                up.optString("audioPlayerMode", "").takeIf { it in listOf("internal", "external") }?.let { mode ->
+                    ps = ps.copy(audioPlayerMode = mode)
+                    migratedPlayerFields.add("Audio-Player=$mode")
+                }
+                // Optionale Felder (falls in künftigen/erweiterten EC2-Versionen gespeichert)
+                if (up.has("playerVolume")) {
+                    val vol = up.optDouble("playerVolume", ps.volume.toDouble()).toFloat().coerceIn(0f, 1f)
+                    ps = ps.copy(volume = vol); migratedPlayerFields.add("Lautstärke=${(vol * 100).toInt()}%")
+                }
+                if (up.has("playbackRate") || up.has("playerPlaybackRate")) {
+                    val rate = up.optDouble("playbackRate", up.optDouble("playerPlaybackRate", ps.playbackSpeed.toDouble())).toFloat().coerceIn(0.5f, 2.5f)
+                    ps = ps.copy(playbackSpeed = rate); migratedPlayerFields.add("Tempo=${rate}x")
+                }
+                up.optString("preferredAudioLanguage", up.optString("playerAudioTrack", "")).takeIf { it.isNotBlank() }?.let {
+                    ps = ps.copy(preferredAudioLang = it); migratedPlayerFields.add("Tonspur=$it")
+                }
+                up.optString("preferredSubtitleLanguage", up.optString("playerSubtitleTrack", "")).takeIf { it.isNotBlank() }?.let {
+                    ps = ps.copy(preferredSubtitleLang = it); migratedPlayerFields.add("Untertitel=$it")
+                }
+                if (migratedPlayerFields.isNotEmpty()) {
+                    prefs = prefs.copy(playerSettings = ps)
+                    prefsChanged = true
+                    migrated.add("Player-Einstellungen (${migratedPlayerFields.joinToString(", ")})")
                 }
                 up.optJSONObject("design4Colors")?.let { d4 ->
                     val acc = d4.optString("accentColor", "").ifBlank { d4.optString("accentHex", "") }
@@ -330,7 +430,7 @@ class LegacyMigrationManager(
                 migrated.add("Benutzereinstellungen (entencenter_user_preferences)")
             }
 
-            // Früher Design-Cache (design1/design3/design4)
+            // Früher Design-Cache (design1 / design2 / design3 / design4)
             val earlyThemeRaw = payload.optString("entencenter_early_theme_cache_v1", "")
             if (earlyThemeRaw.isNotBlank()) {
                 val early = JSONObject(earlyThemeRaw)
@@ -341,8 +441,14 @@ class LegacyMigrationManager(
                     prefsChanged = true
                 }
                 when (variant) {
+                    "design2" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_2); prefsChanged = true }
                     "design3" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_3); prefsChanged = true }
                     "design4" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_4); prefsChanged = true }
+                    "design5" -> { prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_5); prefsChanged = true }
+                    else -> if (themeRaw == "silver-glass") {
+                        prefs = prefs.copy(homeDesign = HomeDesignId.DESIGN_2)
+                        prefsChanged = true
+                    }
                 }
                 early.optJSONObject("design4Colors")?.let { d4 ->
                     val acc = d4.optString("accentColor", "")
@@ -357,7 +463,7 @@ class LegacyMigrationManager(
                         prefsChanged = true
                     }
                 }
-                migrated.add("Design-Auswahl (entencenter_early_theme_cache_v1)")
+                migrated.add("Design-Auswahl (entencenter_early_theme_cache_v1 -> ${prefs.homeDesign.id})")
             }
 
             // Design-5-Cache (hat Vorrang, wenn active == true)
@@ -408,7 +514,38 @@ class LegacyMigrationManager(
                 }
             }
 
-            // 6. Ehrlich dokumentieren, was technisch nicht nativ lesbar ist
+            // 5b. Szenen-Lesezeichen (`entencenter_bookmarks_*`) übernehmen
+            val bookmarksObj = payload.optJSONObject("__bookmarks")
+            if (bookmarksObj != null && bookmarksObj.length() > 0) {
+                val allBm = prefsStore.loadAllBookmarks().toMutableMap()
+                var bmCount = 0
+                val bmKeys = bookmarksObj.keys()
+                while (bmKeys.hasNext()) {
+                    val mediaKey = bmKeys.next().removePrefix("entencenter_bookmarks_")
+                    val rawArr = bookmarksObj.optString("entencenter_bookmarks_$mediaKey", "")
+                    runCatching {
+                        val arr = JSONArray(rawArr)
+                        val existing = allBm[mediaKey].orEmpty().toMutableList()
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            val posMs = (o.optDouble("timeSec", o.optDouble("positionSec", 0.0)) * 1000.0).toLong()
+                            val label = o.optString("label", "Szene").ifBlank { "Szene" }
+                            val id = o.optString("id", "mig-bm-$i-$posMs")
+                            if (existing.none { it.id == id }) {
+                                existing.add(SceneBookmark(id = id, mediaId = mediaKey, positionMs = posMs, label = label))
+                                bmCount++
+                            }
+                        }
+                        allBm[mediaKey] = existing.sortedBy { it.positionMs }
+                    }
+                }
+                if (bmCount > 0) {
+                    prefsStore.saveAllBookmarks(allBm)
+                    migrated.add("Szenen-Lesezeichen ($bmCount Einträge)")
+                }
+            }
+
+            // 6. Ehrlich dokumentieren, was technisch nicht nativ lesbar oder in EntenCenter2 nicht dauerhaft gespeichert ist
             if (payload.optString("entencenter_multi_nas_vault_v1", "").contains("\"alg\":\"AES-GCM-256\"")) {
                 unmigratable.add(
                     "WebCrypto-Schlüssel in IndexedDB (entencenter_web_keystore_db): nicht exportierbar; " +
@@ -424,6 +561,7 @@ class LegacyMigrationManager(
                     }
                 }
             }
+            unmigratable.add("Player-Lautstärke, Wiedergabetempo sowie zuletzt gewählte Ton-/Untertitelspur: in EntenCenter2 nur im temporären Player-Zustand gehalten (nicht in localStorage gespeichert) — nur falls zukünftig vorhanden, werden sie automatisch übernommen")
             unmigratable.add("sessionStorage (entencenter_manual_logout): nur für eine Sitzung gültig, nicht dauerhaft")
 
             val report = MigrationReport(succeeded = true, migratedItems = migrated, unmigratableItems = unmigratable)
@@ -630,6 +768,18 @@ class LegacyMigrationManager(
                   if (v !== null) out[keys[i]] = v;
                 } catch (e) {}
               }
+              try {
+                var bm = {};
+                var bmCount = 0;
+                for (var j = 0; j < window.localStorage.length; j++) {
+                  var k = window.localStorage.key(j);
+                  if (k && k.indexOf('entencenter_bookmarks_') === 0) {
+                    var bv = window.localStorage.getItem(k);
+                    if (bv !== null) { bm[k] = bv; bmCount++; }
+                  }
+                }
+                if (bmCount > 0) out['__bookmarks'] = bm;
+              } catch (e) {}
               return JSON.stringify(out);
             })();
         """.trimIndent()

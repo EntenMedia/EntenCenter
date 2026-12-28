@@ -66,9 +66,21 @@ data class PlayerSettings(
     val subtitleDelayMs: Int = 0,
     val sleepTimerMode: String = "off", // off | 15 | 30 | 45 | 60 | 90 | end_of_item | clock
     val playbackSpeed: Float = 1.0f,
+    val volume: Float = 1.0f,
+    val preferredAudioLang: String = "",
+    val preferredSubtitleLang: String = "",
     val equalizerPreset: String = "Flat",
     val aspectMode: String = "fit", // fit | fill | zoom
-    val bottomBarIconsOnly: Boolean = false
+    val bottomBarIconsOnly: Boolean = false,
+    val controlsTimeoutSec: Int = 3,
+    val seekBackwardSec: Int = 30,
+    val seekForwardSec: Int = 30,
+    val showSkipIntro: Boolean = true,
+    val autoNextCountdownSec: Int = 10,
+    val crossfadeSec: Int = 0,
+    val replayGainEnabled: Boolean = true,
+    val endlessMixEnabled: Boolean = true,
+    val audioPlayerMode: String = "internal"
 )
 
 data class CalendarEntry(
@@ -77,7 +89,11 @@ data class CalendarEntry(
     val episode: String,
     val dateLabel: String,
     val provider: String,
-    val isFavorite: Boolean
+    val isFavorite: Boolean,
+    val synopsis: String = "",
+    val isAvailableNow: Boolean = false,
+    val fsk: Int = 0,
+    val posterUrl: String? = null
 )
 
 data class FilmStartEntry(
@@ -87,7 +103,55 @@ data class FilmStartEntry(
     val genre: String,
     val fsk: String,
     val summary: String,
-    @DrawableRes val posterRes: Int
+    @DrawableRes val posterRes: Int = 0,
+    val posterUrl: String? = null,
+    val channel: String = "",
+    val provider: String = "",
+    val isFavorite: Boolean = false,
+    val isReleasedNow: Boolean = false
+)
+
+data class SmartHomeLogEntry(
+    val id: String,
+    val action: String,
+    val source: String,
+    val message: String,
+    val timestamp: String
+)
+
+data class SmartHomeSnapshot(
+    val googleHomeEnabled: Boolean = false,
+    val alexaEnabled: Boolean = false,
+    val deviceName: String = "",
+    val roomName: String = "",
+    val alexaInvocationName: String = "",
+    val hasWebhookToken: Boolean = false,
+    val webhookTokenPreview: String = "",
+    val powerOn: Boolean = false,
+    val activeTitle: String = "",
+    val volume: Int = 50,
+    val muted: Boolean = false,
+    val playbackRate: Float = 1.0f,
+    val isPlaying: Boolean = false,
+    val recentLogs: List<SmartHomeLogEntry> = emptyList()
+)
+
+data class GenreStatEntry(
+    val genre: String,
+    val minutes: Int,
+    val count: Int
+)
+
+data class StatisticsSnapshot(
+    val totalMinutes: Int = 0,
+    val weekMinutes: Int = 0,
+    val monthMinutes: Int = 0,
+    val yearMinutes: Int = 0,
+    val moviesWatched: Int = 0,
+    val seriesWatched: Int = 0,
+    val episodesWatched: Int = 0,
+    val topGenres: List<GenreStatEntry> = emptyList(),
+    val lastUpdatedIso: String = ""
 )
 
 data class NotificationItem(

@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
+  build-and-test:
     runs-on: ubuntu-latest
 
     steps:
@@ -25,28 +25,86 @@ jobs:
 
       - name: Android Build-Tools einrichten
         run: |
+          set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT/build-tools/"* | sort -V | tail -n 1)"
           echo "BUILD_TOOLS_DIR=$BUILD_TOOLS_DIR" >> "$GITHUB_ENV"
           echo "$BUILD_TOOLS_DIR" >> "$GITHUB_PATH"
+          # GITHUB_PATH gilt erst ab dem nächsten Step — für die sofortige Prüfung lokal exportieren
+          export PATH="$BUILD_TOOLS_DIR:$PATH"
           command -v zipalign
           command -v apksigner
+
+      - name: Bun für Web-Frontend-Build einrichten
+        uses: oven-sh/setup-bun@v2
+
+      - name: Handy-/Tablet-Web-Oberfläche aus Quellcode bauen
+        working-directory: web
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          bun run build
+          rm -rf ../app/src/main/assets/www
+          mkdir -p ../app/src/main/assets/www
+          cp -r dist/. ../app/src/main/assets/www/
 
       - name: Gradle Wrapper berechtigen
         run: chmod +x gradlew
 
-      - name: Versionsnummer wie bisher berechnen
+      - name: Versionsnummer berechnen
         run: |
+          set -euo pipefail
           VERSION_CODE=$(( ( $(date +%s) - 1700000000 ) / 60 ))
           if [ "$VERSION_CODE" -lt 100 ]; then VERSION_CODE=100; fi
           echo "ANDROID_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "ANDROID_VERSION_NAME=2.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
-      - name: Test-Debug-APK bauen (.debug, getrennt von installierter App)
+      - name: Debug-Signaturschlüssel bereitstellen (ohne Key im Repo)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          set -euo pipefail
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > debug.keystore
+            echo "Stabiler Debug-Signaturschlüssel aus GitHub Secret DEBUG_KEYSTORE_BASE64 geladen."
+          else
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storetype PKCS12 \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -dname "CN=Android Debug,O=EntenCenter,C=DE" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000
+            echo "Hinweis: DEBUG_KEYSTORE_BASE64 ist nicht gesetzt — temporärer Debug-Schlüssel erzeugt (Signatur ändert sich zwischen Builds)."
+          fi
 
-      - name: Release-APK mit Signaturschlüsselwechsel (lineage) bauen & signieren
+      - name: Unit-Tests (JVM / Robolectric) ausführen
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Test-Ergebnisse als Artefakt hochladen
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Test-Debug-APK bauen (.debug, getrennt von installierter App)
+        run: ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Test-Debug-APK als Artefakt hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: EntenCenter-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Release-APK unsigniert bauen & per apksigner + lineage signieren
         env:
           OLD_KEYSTORE_BASE64: ${{ secrets.OLD_KEYSTORE_BASE64 }}
           OLD_KEYSTORE_PASSWORD: ${{ secrets.OLD_KEYSTORE_PASSWORD }}
@@ -58,27 +116,29 @@ jobs:
           NEW_KEY_PASSWORD: ${{ secrets.NEW_KEY_PASSWORD }}
           SIGNING_LINEAGE_BASE64: ${{ secrets.SIGNING_LINEAGE_BASE64 }}
         run: |
+          set -euo pipefail
           if [ -z "$OLD_KEYSTORE_BASE64" ] || [ -z "$NEW_KEYSTORE_BASE64" ] || [ -z "$SIGNING_LINEAGE_BASE64" ]; then
-            echo "Hinweis: Key-Rotation-Secrets fehlen noch. Es wird keine signierte Release-APK veröffentlicht."
+            echo "Hinweis: Key-Rotation-Secrets fehlen noch (OLD_KEYSTORE_BASE64, NEW_KEYSTORE_BASE64, SIGNING_LINEAGE_BASE64). Keine signierte Release-APK erstellt."
             echo "HAS_RELEASE_APK=false" >> "$GITHUB_ENV"
             exit 0
           fi
 
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          # Unsigniert bauen (kein my-upload-key.jks / STORE_PASSWORD erforderlich)
+          ./gradlew --init-script gradle/ci-unsigned-release.init.gradle :app:assembleRelease --no-daemon
 
           OLD_KS="${RUNNER_TEMP}/old-release.p12"
           NEW_KS="${RUNNER_TEMP}/new-release.p12"
           LINEAGE="${RUNNER_TEMP}/signing.lineage"
-          echo "$OLD_KEYSTORE_BASE64" | base64 -d > "$OLD_KS"
-          echo "$NEW_KEYSTORE_BASE64" | base64 -d > "$NEW_KS"
-          echo "$SIGNING_LINEAGE_BASE64" | base64 -d > "$LINEAGE"
+          printf '%s' "$OLD_KEYSTORE_BASE64" | base64 -d > "$OLD_KS"
+          printf '%s' "$NEW_KEYSTORE_BASE64" | base64 -d > "$NEW_KS"
+          printf '%s' "$SIGNING_LINEAGE_BASE64" | base64 -d > "$LINEAGE"
 
           RAW_APK="$(ls -1 app/build/outputs/apk/release/*.apk | head -n 1)"
           ALIGNED_APK="${RUNNER_TEMP}/EntenCenter-aligned.apk"
           SIGNED_APK="app/build/outputs/apk/release/EntenCenter-release-signed.apk"
 
-          zipalign -f -p 4 "$RAW_APK" "$ALIGNED_APK"
-          apksigner sign \
+          "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
             --ks "$OLD_KS" \
             --ks-key-alias "$OLD_KEY_ALIAS" \
             --ks-pass "pass:${OLD_KEYSTORE_PASSWORD}" \
@@ -96,16 +156,21 @@ jobs:
             --out "$SIGNED_APK" \
             "$ALIGNED_APK"
 
-          apksigner verify --verbose --print-certs "$SIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
           rm -f "$OLD_KS" "$NEW_KS" "$LINEAGE" "$ALIGNED_APK"
           echo "HAS_RELEASE_APK=true" >> "$GITHUB_ENV"
           echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
+
+      - name: Temporären Debug-Schlüssel aufräumen
+        if: always()
+        run: rm -f debug.keystore
 
       - name: Reguläres GitHub Release (OHNE Prerelease) bereitstellen
         if: env.HAS_RELEASE_APK == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           RELEASE_TAG="v2.0.${GITHUB_RUN_NUMBER}"
           gh release create "$RELEASE_TAG" \
             "$SIGNED_APK_PATH" \

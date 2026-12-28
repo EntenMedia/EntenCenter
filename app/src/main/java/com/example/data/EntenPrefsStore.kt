@@ -141,9 +141,21 @@ class EntenPrefsStore(context: Context) {
                 subtitleDelayMs = nativeTvPrefs.getInt(KEY_PLAYER_SUB_DELAY, 0),
                 sleepTimerMode = nativeTvPrefs.getString(KEY_PLAYER_SLEEP, "off") ?: "off",
                 playbackSpeed = nativeTvPrefs.getFloat(KEY_PLAYER_SPEED, 1.0f),
+                volume = nativeTvPrefs.getFloat(KEY_PLAYER_VOLUME, 1.0f),
+                preferredAudioLang = nativeTvPrefs.getString(KEY_PLAYER_AUDIO_LANG, "") ?: "",
+                preferredSubtitleLang = nativeTvPrefs.getString(KEY_PLAYER_SUB_LANG, "") ?: "",
                 equalizerPreset = nativeTvPrefs.getString(KEY_PLAYER_EQ, "Flat") ?: "Flat",
                 aspectMode = nativeTvPrefs.getString(KEY_PLAYER_ASPECT, "fit") ?: "fit",
-                bottomBarIconsOnly = nativeTvPrefs.getBoolean(KEY_PLAYER_ICONS_ONLY, false)
+                bottomBarIconsOnly = nativeTvPrefs.getBoolean(KEY_PLAYER_ICONS_ONLY, false),
+                controlsTimeoutSec = nativeTvPrefs.getInt(KEY_PLAYER_TIMEOUT_SEC, 3),
+                seekBackwardSec = nativeTvPrefs.getInt(KEY_PLAYER_SEEK_BACK_SEC, 30),
+                seekForwardSec = nativeTvPrefs.getInt(KEY_PLAYER_SEEK_FWD_SEC, 30),
+                showSkipIntro = nativeTvPrefs.getBoolean(KEY_PLAYER_SKIP_INTRO, true),
+                autoNextCountdownSec = nativeTvPrefs.getInt(KEY_PLAYER_AUTO_NEXT_SEC, 10),
+                crossfadeSec = nativeTvPrefs.getInt(KEY_PLAYER_CROSSFADE_SEC, 0),
+                replayGainEnabled = nativeTvPrefs.getBoolean(KEY_PLAYER_REPLAY_GAIN, true),
+                endlessMixEnabled = nativeTvPrefs.getBoolean(KEY_PLAYER_ENDLESS_MIX, true),
+                audioPlayerMode = nativeTvPrefs.getString(KEY_PLAYER_AUDIO_MODE, "internal") ?: "internal"
             )
         )
     }
@@ -175,9 +187,21 @@ class EntenPrefsStore(context: Context) {
             .putInt(KEY_PLAYER_SUB_DELAY, prefs.playerSettings.subtitleDelayMs)
             .putString(KEY_PLAYER_SLEEP, prefs.playerSettings.sleepTimerMode)
             .putFloat(KEY_PLAYER_SPEED, prefs.playerSettings.playbackSpeed)
+            .putFloat(KEY_PLAYER_VOLUME, prefs.playerSettings.volume)
+            .putString(KEY_PLAYER_AUDIO_LANG, prefs.playerSettings.preferredAudioLang)
+            .putString(KEY_PLAYER_SUB_LANG, prefs.playerSettings.preferredSubtitleLang)
             .putString(KEY_PLAYER_EQ, prefs.playerSettings.equalizerPreset)
             .putString(KEY_PLAYER_ASPECT, prefs.playerSettings.aspectMode)
             .putBoolean(KEY_PLAYER_ICONS_ONLY, prefs.playerSettings.bottomBarIconsOnly)
+            .putInt(KEY_PLAYER_TIMEOUT_SEC, prefs.playerSettings.controlsTimeoutSec)
+            .putInt(KEY_PLAYER_SEEK_BACK_SEC, prefs.playerSettings.seekBackwardSec)
+            .putInt(KEY_PLAYER_SEEK_FWD_SEC, prefs.playerSettings.seekForwardSec)
+            .putBoolean(KEY_PLAYER_SKIP_INTRO, prefs.playerSettings.showSkipIntro)
+            .putInt(KEY_PLAYER_AUTO_NEXT_SEC, prefs.playerSettings.autoNextCountdownSec)
+            .putInt(KEY_PLAYER_CROSSFADE_SEC, prefs.playerSettings.crossfadeSec)
+            .putBoolean(KEY_PLAYER_REPLAY_GAIN, prefs.playerSettings.replayGainEnabled)
+            .putBoolean(KEY_PLAYER_ENDLESS_MIX, prefs.playerSettings.endlessMixEnabled)
+            .putString(KEY_PLAYER_AUDIO_MODE, prefs.playerSettings.audioPlayerMode)
             .apply()
     }
 
@@ -311,9 +335,21 @@ class EntenPrefsStore(context: Context) {
         private const val KEY_PLAYER_SUB_DELAY = "player_sub_delay"
         private const val KEY_PLAYER_SLEEP = "player_sleep"
         private const val KEY_PLAYER_SPEED = "player_speed"
+        private const val KEY_PLAYER_VOLUME = "player_volume"
+        private const val KEY_PLAYER_AUDIO_LANG = "player_audio_lang"
+        private const val KEY_PLAYER_SUB_LANG = "player_sub_lang"
         private const val KEY_PLAYER_EQ = "player_eq"
         private const val KEY_PLAYER_ASPECT = "player_aspect"
         private const val KEY_PLAYER_ICONS_ONLY = "player_icons_only"
+        private const val KEY_PLAYER_TIMEOUT_SEC = "player_timeout_sec"
+        private const val KEY_PLAYER_SEEK_BACK_SEC = "player_seek_back_sec"
+        private const val KEY_PLAYER_SEEK_FWD_SEC = "player_seek_fwd_sec"
+        private const val KEY_PLAYER_SKIP_INTRO = "player_skip_intro"
+        private const val KEY_PLAYER_AUTO_NEXT_SEC = "player_auto_next_sec"
+        private const val KEY_PLAYER_CROSSFADE_SEC = "player_crossfade_sec"
+        private const val KEY_PLAYER_REPLAY_GAIN = "player_replay_gain"
+        private const val KEY_PLAYER_ENDLESS_MIX = "player_endless_mix"
+        private const val KEY_PLAYER_AUDIO_MODE = "player_audio_mode"
         private const val KEY_BOOKMARKS_JSON = "player_scene_bookmarks_v1"
         private const val KEY_WATCH_PROGRESS_JSON = "player_watch_progress_v1"
 

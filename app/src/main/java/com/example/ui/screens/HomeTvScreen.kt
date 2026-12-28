@@ -126,13 +126,51 @@ fun HomeTvScreen(
             }
         }
 
-        // 3. Hauptzeile "Weiterschauen & Highlights" — gemerkte Sortierung, Recyling per key/contentType
-        item(key = "continue_watching_row", contentType = "media_row") {
-            ContinueWatchingRow(
-                mediaItems = state.mediaItems,
-                homeDesign = state.preferences.homeDesign,
-                onOpenDetail = onOpenDetail
-            )
+        // 3. Hauptzeile "Weiterschauen & Highlights" oder ehrlicher Leerzustand (keine Demodaten)
+        if (state.mediaItems.isEmpty()) {
+            item(key = "home_empty_nas_card", contentType = "empty_card") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surface, RoundedCornerShape(16.dp))
+                        .border(1.dp, palette.border, RoundedCornerShape(16.dp))
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (state.nasStatus.isConnected) {
+                            "NAS verbunden — noch keine Katalog-Einträge geladen"
+                        } else {
+                            "Noch nicht am Heim-NAS angemeldet"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary
+                    )
+                    Text(
+                        text = if (state.nasStatus.isConnected) {
+                            "Tippe auf „NAS jetzt scannen“, um deinen Katalog zu laden, oder melde dich unter „Anmeldung“ mit Passwort an."
+                        } else {
+                            "Es werden bewusst keine Beispiel- oder Demodaten angezeigt. Melde dich unter „Anmeldung“ mit Benutzername, Passwort und NAS-Adresse an."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textSecondary
+                    )
+                    EntenPrimaryButton(
+                        onClick = { onNavigate(EntenRoute.LOGIN) },
+                        testTag = "home_open_login_button"
+                    ) {
+                        Text("Zur NAS-Anmeldung")
+                    }
+                }
+            }
+        } else {
+            item(key = "continue_watching_row", contentType = "media_row") {
+                ContinueWatchingRow(
+                    mediaItems = state.mediaItems,
+                    homeDesign = state.preferences.homeDesign,
+                    onOpenDetail = onOpenDetail
+                )
+            }
         }
 
         // 4. "Enten-Radar" Card — eigener Rekompositions-Scope
@@ -161,7 +199,7 @@ private fun HomeStatusActionBar(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Text(
-                    text = "Vorschau-Grafiken (EntenCenter2) • NAS unter Anmeldung verbinden",
+                    text = "Keine Demodaten aktiv • Bitte unter „Anmeldung“ mit dem NAS verbinden",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.accent300
                 )

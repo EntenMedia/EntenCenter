@@ -18,15 +18,28 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeMute
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -41,8 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.data.EntenCatalogState
 import com.example.ui.components.EntenPrimaryButton
 import com.example.ui.components.EntenSecondaryButton
 import com.example.ui.components.MediaArtwork
@@ -62,7 +76,7 @@ fun DownloadsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
     ) {
         Text("Enten Download", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
         if (state.downloads.isEmpty()) {
-            InfoBannerCard("Keine aktiven Downloads. Offline-Dateien werden im freigegebenen Download-Ordner gespeichert.")
+            InfoBannerCard("Keine aktiven Downloads. Offline-Dateien werden auf Smartphone/Tablet im WebView-Pfad verwaltet; auf Android TV erfolgt die Wiedergabe direkt per NAS-Stream.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.downloads, key = { it.id }) { dl ->
@@ -74,7 +88,12 @@ fun DownloadsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun CalendarTvScreen(modifier: Modifier = Modifier) {
+fun CalendarTvScreen(
+    state: EntenUiState,
+    onRefresh: () -> Unit,
+    onToggleFavorite: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val palette = LocalEntenPalette.current
     LazyColumn(
         modifier = modifier
@@ -83,58 +102,80 @@ fun CalendarTvScreen(modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item { Text("Serienkalender", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary) }
-        items(EntenCatalogState.previewCalendar, key = { it.id }) { entry ->
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(entry.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                Text("${entry.episode} • ${entry.provider} • ${entry.dateLabel}", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
-            }
-        }
-    }
-}
-
-@Composable
-fun FilmStartsTvScreen(modifier: Modifier = Modifier) {
-    val palette = LocalEntenPalette.current
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.bg),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item { Text("Filmstarts", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary) }
-        items(EntenCatalogState.previewFilmStarts, key = { it.id }) { fs ->
+        item {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.surface)
-                    .border(1.dp, palette.border, RoundedCornerShape(12.dp))
-                    .padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MediaArtwork(
-                    imageUrl = null,
-                    fallbackRes = fs.posterRes,
-                    contentDescription = fs.title,
-                    modifier = Modifier
-                        .size(width = 76.dp, height = 112.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                Text("Serienkalender", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                EntenSecondaryButton(onClick = onRefresh, testTag = "calendar_refresh_button") {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Aktualisieren")
+                }
+            }
+        }
+        if (state.isLoadingCalendar) {
+            item { LoadingBannerCard("Lade Serienkalender von /api/nas/calendar...") }
+        }
+        state.calendarError?.let { err ->
+            item { ErrorBannerCard(err) }
+        }
+        if (!state.isLoadingCalendar && state.calendarEntries.isEmpty()) {
+            item {
+                InfoBannerCard(
+                    if (state.nasStatus.serverUrl.isBlank() || !state.hasAuthToken) {
+                        "Bitte melde dich unter „Anmeldung“ mit Benutzername und Passwort an deinem NAS an, um den echten Serienkalender zu laden."
+                    } else {
+                        "Keine kommenden Serienstarts im NAS-Kalender gefunden."
+                    }
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(fs.title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                    Text("${fs.genre} • ${fs.releaseDate} • FSK ${fs.fsk}", style = MaterialTheme.typography.labelSmall, color = palette.accent400)
-                    Text(fs.summary, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+            }
+        } else {
+            items(state.calendarEntries, key = { it.id }) { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surface)
+                        .border(1.dp, if (entry.isAvailableNow) palette.statusOnline.copy(alpha = 0.5f) else palette.border, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!entry.posterUrl.isNullOrBlank()) {
+                        MediaArtwork(
+                            imageUrl = entry.posterUrl,
+                            fallbackRes = com.example.R.drawable.ec_missing_media_cover,
+                            contentDescription = entry.title,
+                            modifier = Modifier
+                                .size(width = 62.dp, height = 92.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(entry.title, style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
+                        Text(
+                            "${entry.episode} • ${entry.provider} • ${entry.dateLabel}" + if (entry.isAvailableNow) " • Verfügbar" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.accent400
+                        )
+                        if (entry.synopsis.isNotBlank()) {
+                            Text(entry.synopsis, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, maxLines = 2)
+                        }
+                    }
+                    EntenSecondaryButton(
+                        onClick = { onToggleFavorite(entry.id, !entry.isFavorite) },
+                        testTag = "calendar_fav_${entry.id}"
+                    ) {
+                        Icon(
+                            imageVector = if (entry.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = if (entry.isFavorite) "Favorit entfernen" else "Favorisieren",
+                            tint = if (entry.isFavorite) palette.accent400 else palette.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -142,31 +183,163 @@ fun FilmStartsTvScreen(modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun StatisticsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
+fun FilmStartsTvScreen(
+    state: EntenUiState,
+    onRefresh: () -> Unit,
+    onToggleFavorite: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val palette = LocalEntenPalette.current
-    val movieCount = state.mediaItems.count { it.category.id == "movie" }
-    val seriesCount = state.mediaItems.count { it.category.id == "series" }
-    val watchCount = state.mediaItems.count { it.isInWatchlist }
-    Column(
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bg)
-            .padding(16.dp),
+            .background(palette.bg),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Filmstarts", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                EntenSecondaryButton(onClick = onRefresh, testTag = "filmstarts_refresh_button") {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Aktualisieren")
+                }
+            }
+        }
+        if (state.isLoadingFilmStarts) {
+            item { LoadingBannerCard("Lade Filmstarts von /api/nas/filmstarts...") }
+        }
+        state.filmStartsError?.let { err ->
+            item { ErrorBannerCard(err) }
+        }
+        if (!state.isLoadingFilmStarts && state.filmStartEntries.isEmpty()) {
+            item {
+                InfoBannerCard(
+                    if (state.nasStatus.serverUrl.isBlank() || !state.hasAuthToken) {
+                        "Bitte melde dich unter „Anmeldung“ mit Benutzername und Passwort an deinem NAS an, um echte Filmstarts aus film_starts.json zu laden."
+                    } else {
+                        "Aktuell keine Filmstarts im NAS-Cache vorhanden."
+                    }
+                )
+            }
+        } else {
+            items(state.filmStartEntries, key = { it.id }) { fs ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.surface)
+                        .border(1.dp, if (fs.isReleasedNow) palette.statusOnline.copy(alpha = 0.5f) else palette.border, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    MediaArtwork(
+                        imageUrl = fs.posterUrl,
+                        fallbackRes = com.example.R.drawable.ec_missing_media_cover,
+                        contentDescription = fs.title,
+                        modifier = Modifier
+                            .size(width = 76.dp, height = 112.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(fs.title, style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                        val meta = listOf(fs.genre, fs.releaseDate, "FSK ${fs.fsk}", fs.provider.ifBlank { fs.channel })
+                            .filter { it.isNotBlank() && it != "—" }
+                            .joinToString(" • ")
+                        Text(meta, style = MaterialTheme.typography.labelSmall, color = palette.accent400)
+                        if (fs.summary.isNotBlank()) {
+                            Text(fs.summary, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary, maxLines = 3)
+                        }
+                    }
+                    EntenSecondaryButton(
+                        onClick = { onToggleFavorite(fs.id, !fs.isFavorite) },
+                        testTag = "filmstarts_fav_${fs.id}"
+                    ) {
+                        Icon(
+                            imageVector = if (fs.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
+                            contentDescription = if (fs.isFavorite) "Favorit entfernen" else "Favorisieren",
+                            tint = if (fs.isFavorite) palette.accent400 else palette.textMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun StatisticsTvScreen(
+    state: EntenUiState,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalEntenPalette.current
+    val stats = state.statistics
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.bg),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Statistiken & Enten Wrapped", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Filme im Katalog", "$movieCount", Modifier.weight(1f))
-            StatTile("Serien im Katalog", "$seriesCount", Modifier.weight(1f))
-            StatTile("Auf Merkliste", "$watchCount", Modifier.weight(1f))
-        }
-        InfoBannerCard(
-            if (state.nasStatus.isDemoMode) {
-                "Werte basieren aktuell auf den lokalen Vorschau-Grafiken. Nach NAS-Verbindung werden Sehverlauf und Top-Genres aus user-db.json ausgewertet."
-            } else {
-                "Verbunden mit NAS: ${state.nasStatus.serverUrl}"
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Statistiken & Enten Wrapped", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                EntenSecondaryButton(onClick = onRefresh, testTag = "stats_refresh_button") {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Aktualisieren")
+                }
             }
-        )
+        }
+        if (state.isLoadingStatistics) {
+            item { LoadingBannerCard("Lade Auswertung von /api/nas/statistics...") }
+        }
+        state.statisticsError?.let { err -> item { ErrorBannerCard(err) } }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                StatTile("Filme im Katalog", "${state.mediaItems.count { it.category.id == "movie" }}", Modifier.weight(1f))
+                StatTile("Serien im Katalog", "${state.mediaItems.count { it.category.id == "series" }}", Modifier.weight(1f))
+                StatTile("Auf Merkliste", "${state.mediaItems.count { it.isInWatchlist }}", Modifier.weight(1f))
+            }
+        }
+        if (stats != null) {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatTile("Gesamt (Min.)", "${stats.totalMinutes}", Modifier.weight(1f))
+                    StatTile("Woche (Min.)", "${stats.weekMinutes}", Modifier.weight(1f))
+                    StatTile("Monat (Min.)", "${stats.monthMinutes}", Modifier.weight(1f))
+                    StatTile("Episoden", "${stats.episodesWatched}", Modifier.weight(1f))
+                }
+            }
+            if (stats.topGenres.isNotEmpty()) {
+                item { Text("Top-Genres", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary) }
+                items(stats.topGenres, key = { it.genre }) { g ->
+                    InfoBannerCard("${g.genre}: ${g.minutes} Min. (${g.count} Titel)")
+                }
+            }
+        } else if (!state.isLoadingStatistics) {
+            item {
+                InfoBannerCard(
+                    if (state.nasStatus.serverUrl.isBlank() || !state.hasAuthToken) {
+                        "Bitte melde dich am NAS an, um echte Sehzeit-, Wochen-, Monats- und Genre-Statistiken aus /api/nas/statistics zu laden."
+                    } else {
+                        "Verbunden mit NAS: ${state.nasStatus.serverUrl} — noch keine Sehzeit-Auswertung vorhanden."
+                    }
+                )
+            }
+        }
     }
 }
 
@@ -174,6 +347,7 @@ fun StatisticsTvScreen(state: EntenUiState, modifier: Modifier = Modifier) {
 fun NotificationsTvScreen(
     state: EntenUiState,
     onMarkAllRead: () -> Unit,
+    onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
@@ -190,10 +364,17 @@ fun NotificationsTvScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Benachrichtigungen", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-            EntenSecondaryButton(onClick = onMarkAllRead, testTag = "notif_mark_read_button") {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Alle gelesen")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                EntenSecondaryButton(onClick = onRefresh, testTag = "notif_refresh_button") {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Laden")
+                }
+                EntenSecondaryButton(onClick = onMarkAllRead, testTag = "notif_mark_read_button") {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Alle gelesen")
+                }
             }
         }
         if (state.notifications.isEmpty()) {
@@ -221,22 +402,133 @@ fun NotificationsTvScreen(
 }
 
 @Composable
-fun SmartHomeTvScreen(modifier: Modifier = Modifier) {
+fun SmartHomeTvScreen(
+    state: EntenUiState,
+    onRefresh: () -> Unit,
+    onCommand: (String, Int?, Boolean?, Boolean?) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val palette = LocalEntenPalette.current
-    Column(
+    val sh = state.smartHome
+    LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.bg)
-            .padding(16.dp),
+            .background(palette.bg),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Smart Home", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
-        InfoBannerCard("Szenen & Webhooks werden über /api/smarthome/* deines EntenCenter2-Servers gesteuert, sobald eine NAS-URL verbunden ist.")
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Smart Home", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
+                EntenSecondaryButton(onClick = onRefresh, testTag = "smarthome_refresh_button") {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Aktualisieren")
+                }
+            }
+        }
+        if (state.isLoadingSmartHome) {
+            item { LoadingBannerCard("Lade Smart-Home-Status von /api/nas/smarthome...") }
+        }
+        state.smartHomeError?.let { err -> item { ErrorBannerCard(err) } }
+        state.smartHomeStatus?.let { ok -> item { InfoBannerCard(ok) } }
+        if (sh == null) {
+            if (!state.isLoadingSmartHome) {
+                item {
+                    InfoBannerCard(
+                        if (state.nasStatus.serverUrl.isBlank() || !state.hasAuthToken) {
+                            "Bitte melde dich unter „Anmeldung“ mit Benutzername und Passwort an deinem NAS an, um Google Home / Alexa und die Wiedergabesteuerung über /api/nas/smarthome zu nutzen."
+                        } else {
+                            "Noch keine Smart-Home-Daten vom NAS geladen."
+                        }
+                    )
+                }
+            }
+        } else {
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    StatTile("Google Home", if (sh.googleHomeEnabled) "Aktiv" else "Aus", Modifier.weight(1f))
+                    StatTile("Alexa", if (sh.alexaEnabled) "Aktiv" else "Aus", Modifier.weight(1f))
+                    StatTile("Lautstärke", "${sh.volume} %", Modifier.weight(1f))
+                    StatTile("Status", if (sh.isPlaying) "Läuft" else "Pause", Modifier.weight(1f))
+                }
+            }
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.surface)
+                        .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Gerät: ${sh.deviceName.ifBlank { "EntenCenter" }} • Raum: ${sh.roomName.ifBlank { "—" }}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.textPrimary
+                    )
+                    if (sh.activeTitle.isNotBlank()) {
+                        Text("Aktiver Titel: ${sh.activeTitle}", style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EntenPrimaryButton(onClick = { onCommand("play", null, null, null) }, testTag = "sh_play") {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Play")
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("pause", null, null, null) }, testTag = "sh_pause") {
+                            Icon(Icons.Rounded.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Pause")
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("stop", null, null, null) }, testTag = "sh_stop") {
+                            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text("Stop")
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("previous", null, null, null) }, testTag = "sh_prev") {
+                            Icon(Icons.Rounded.SkipPrevious, contentDescription = "Zurück", modifier = Modifier.size(18.dp))
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("next", null, null, null) }, testTag = "sh_next") {
+                            Icon(Icons.Rounded.SkipNext, contentDescription = "Weiter", modifier = Modifier.size(18.dp))
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("mute", null, !sh.muted, null) }, testTag = "sh_mute") {
+                            Icon(
+                                if (sh.muted) Icons.AutoMirrored.Rounded.VolumeMute else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = "Ton",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        EntenSecondaryButton(onClick = { onCommand("power", null, null, !sh.powerOn) }, testTag = "sh_power") {
+                            Icon(Icons.Rounded.PowerSettingsNew, contentDescription = "Power", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EntenSecondaryButton(
+                            onClick = { onCommand("volume_set", (sh.volume - 10).coerceAtLeast(0), null, null) },
+                            testTag = "sh_vol_down"
+                        ) { Text("Leiser -10 %") }
+                        EntenSecondaryButton(
+                            onClick = { onCommand("volume_set", (sh.volume + 10).coerceAtMost(100), null, null) },
+                            testTag = "sh_vol_up"
+                        ) { Text("Lauter +10 %") }
+                    }
+                }
+            }
+            if (sh.recentLogs.isNotEmpty()) {
+                item { Text("Letzte Befehle", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary) }
+                items(sh.recentLogs, key = { it.id }) { log ->
+                    InfoBannerCard("[${log.source}] ${log.action} ${if (log.message.isNotBlank()) "— ${log.message}" else ""} (${log.timestamp})")
+                }
+            }
+        }
     }
 }
 
 /**
- * Admin-Bereich inklusive Broadcast-Formular exakt nach dem echten EC2-Screenshot.
+ * Admin-Bereich inklusive Broadcast-Formular (POST /api/nas/admin/notifications).
  */
 @Composable
 fun AdminTvScreen(
@@ -330,37 +622,9 @@ fun AdminTvScreen(
                         .testTag("admin_broadcast_message")
                 )
 
-                // Live-Vorschau
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.surfaceElevated)
-                        .border(1.dp, palette.border, RoundedCornerShape(10.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text("Vorschau bei Benutzern • Typ: $type", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
-                    Text("[$type] ${title.ifBlank { "Titel" }}", style = MaterialTheme.typography.titleMedium, color = palette.textPrimary)
-                    Text(message.ifBlank { "Nachrichtentext..." }, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
-                }
-
                 state.adminBroadcastStatus?.let { status ->
                     val isErr = "fehlgeschlagen" in status.lowercase() || "bitte" in status.lowercase()
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (isErr) palette.statusErrorBg else palette.statusOnline.copy(alpha = 0.14f))
-                            .border(
-                                1.dp,
-                                if (isErr) palette.statusError.copy(alpha = 0.45f) else palette.statusOnline.copy(alpha = 0.45f),
-                                RoundedCornerShape(10.dp)
-                            )
-                            .padding(12.dp)
-                    ) {
-                        Text(status, style = MaterialTheme.typography.bodyMedium, color = if (isErr) palette.statusError else palette.statusOnline)
-                    }
+                    if (isErr) ErrorBannerCard(status) else InfoBannerCard(status)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -382,13 +646,17 @@ fun AdminTvScreen(
 @Composable
 fun LoginNasTvScreen(
     state: EntenUiState,
-    onConnect: (String, String) -> Unit,
+    onLogin: (String, String, String) -> Unit,
+    onReconnectWithToken: (String, String) -> Unit,
     onRunMigration: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalEntenPalette.current
-    var username by remember { mutableStateOf(state.nasStatus.activeUser) }
-    var serverUrl by remember { mutableStateOf(state.nasStatus.serverUrl) }
+    var username by remember(state.nasStatus.activeUser) {
+        mutableStateOf(if (state.nasStatus.activeUser == "Gast") "" else state.nasStatus.activeUser)
+    }
+    var password by remember { mutableStateOf("") }
+    var serverUrl by remember(state.nasStatus.serverUrl) { mutableStateOf(state.nasStatus.serverUrl) }
 
     Column(
         modifier = modifier
@@ -413,7 +681,7 @@ fun LoginNasTvScreen(
                 Text("Anmeldung & Heim-NAS verbinden", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
             }
             Text(
-                text = "Greift auf deine bestehende EntenCenter2-Datenbank (data/marcente-nas) über die gewohnten /api/nas/*-Schnittstellen zu. Es wird keine zweite Datenbank angelegt.",
+                text = "Echte Anmeldung gegen deine bestehende EntenCenter2-Benutzerdatenbank (POST /api/nas/login). Das Token wird verschlüsselt über SecureVaultHelper gespeichert.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary
             )
@@ -421,7 +689,7 @@ fun LoginNasTvScreen(
             OutlinedTextField(
                 value = username,
                 onValueChange = { username = it },
-                label = { Text("Benutzername / Profil") },
+                label = { Text("Benutzername") },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = palette.accent400,
@@ -432,6 +700,24 @@ fun LoginNasTvScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("login_username_input")
+            )
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Passwort") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent400,
+                    unfocusedBorderColor = palette.borderStrong,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login_password_input")
             )
 
             OutlinedTextField(
@@ -450,28 +736,34 @@ fun LoginNasTvScreen(
                     .testTag("login_server_url_input")
             )
 
-            state.nasStatus.lastError?.let { err ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.statusErrorBg)
-                        .border(1.dp, palette.statusError.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(12.dp)
+            state.nasStatus.lastError?.let { err -> ErrorBannerCard(err) }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                EntenPrimaryButton(
+                    onClick = { onLogin(username, password, serverUrl) },
+                    enabled = !state.isLoggingIn,
+                    testTag = "login_connect_button"
                 ) {
-                    Text(err, style = MaterialTheme.typography.bodyMedium, color = palette.statusError)
+                    Text(if (state.isLoggingIn) "Prüfe am NAS..." else "Anmelden & NAS verbinden")
+                }
+                if (state.hasAuthToken) {
+                    EntenSecondaryButton(
+                        onClick = { onReconnectWithToken(username, serverUrl) },
+                        testTag = "login_reconnect_token_button"
+                    ) {
+                        Text("Mit gespeichertem Token verbinden")
+                    }
                 }
             }
 
-            EntenPrimaryButton(
-                onClick = { onConnect(username, serverUrl) },
-                testTag = "login_connect_button"
-            ) {
-                Text("Speichern & NAS verbinden")
+            if (state.hasAuthToken) {
+                Text(
+                    text = "Aktives Login-Token vorhanden (verschlüsselt im Android Keystore gespeichert).",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.statusOnline
+                )
             }
-
             if (state.hasLegacyVault) {
-                Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Hinweis: Verschlüsselter EntenCenter2-Tresor (entencenter_secure_vault) erkannt.",
                     style = MaterialTheme.typography.labelSmall,
@@ -480,7 +772,7 @@ fun LoginNasTvScreen(
             }
         }
 
-        // Detaillierter Import-Bericht (SharedPreferences & SecureVaultHelper)
+        // Detaillierter Import-Bericht (SharedPreferences, SecureVaultHelper & WebView-localStorage)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -496,23 +788,11 @@ fun LoginNasTvScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Info,
-                        contentDescription = null,
-                        tint = palette.accent400,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Icon(Icons.Rounded.Info, contentDescription = null, tint = palette.accent400, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Datenübernahme-Bericht (EntenCenter2)",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary
-                    )
+                    Text("Datenübernahme-Bericht (EntenCenter2)", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
                 }
-                EntenSecondaryButton(
-                    onClick = onRunMigration,
-                    testTag = "login_run_migration_button"
-                ) {
+                EntenSecondaryButton(onClick = onRunMigration, testTag = "login_run_migration_button") {
                     Text("Jetzt übernehmen")
                 }
             }
@@ -582,6 +862,39 @@ private fun InfoBannerCard(text: String) {
             .border(1.dp, palette.border, RoundedCornerShape(12.dp))
             .padding(14.dp)
     ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
+    }
+}
+
+@Composable
+private fun ErrorBannerCard(text: String) {
+    val palette = LocalEntenPalette.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.statusErrorBg)
+            .border(1.dp, palette.statusError.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(12.dp)
+    ) {
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.statusError)
+    }
+}
+
+@Composable
+private fun LoadingBannerCard(text: String) {
+    val palette = LocalEntenPalette.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(palette.surface)
+            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = palette.accent400, strokeWidth = 2.dp)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = palette.textSecondary)
     }
 }

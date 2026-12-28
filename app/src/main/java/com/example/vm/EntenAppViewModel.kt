@@ -41,12 +41,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import com.example.data.CalendarEntry
+import com.example.data.FilmStartEntry
+import com.example.data.SmartHomeSnapshot
+import com.example.data.StatisticsSnapshot
+
 data class EntenUiState(
     val currentRoute: EntenRoute = EntenRoute.HOME,
     val backStack: List<EntenRoute> = emptyList(),
     val isSidebarOpen: Boolean = true,
     val preferences: EntenPreferences = EntenPreferences(),
     val nasStatus: NasStatus = NasStatus(),
+    val isLoggingIn: Boolean = false,
+    val hasAuthToken: Boolean = false,
     val hasLegacyVault: Boolean = false,
     val mediaItems: List<EntenMediaItem> = EntenCatalogState.previewItems,
     val selectedCategory: MediaCategory = MediaCategory.ALL,
@@ -54,6 +61,19 @@ data class EntenUiState(
     val selectedMediaForDetail: EntenMediaItem? = null,
     val activePlaybackItem: EntenMediaItem? = null,
     val isPlayerOpen: Boolean = false,
+    val calendarEntries: List<CalendarEntry> = emptyList(),
+    val isLoadingCalendar: Boolean = false,
+    val calendarError: String? = null,
+    val filmStartEntries: List<FilmStartEntry> = emptyList(),
+    val isLoadingFilmStarts: Boolean = false,
+    val filmStartsError: String? = null,
+    val smartHome: SmartHomeSnapshot? = null,
+    val isLoadingSmartHome: Boolean = false,
+    val smartHomeError: String? = null,
+    val smartHomeStatus: String? = null,
+    val statistics: StatisticsSnapshot? = null,
+    val isLoadingStatistics: Boolean = false,
+    val statisticsError: String? = null,
     val notifications: List<NotificationItem> = emptyList(),
     val downloads: List<DownloadEntry> = emptyList(),
     val chatMessages: List<ChatMessage> = emptyList(),
@@ -99,6 +119,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 isDemoMode = prefsStore.readSavedServerUrl().isBlank()
             ),
             hasLegacyVault = prefsStore.readHasLegacyVault(),
+            hasAuthToken = prefsStore.readAuthToken().isNotBlank(),
             bookmarksByMediaId = prefsStore.loadAllBookmarks(),
             migrationReport = com.example.data.LegacyMigrationManager(application, prefsStore).loadCombinedReport()
         )
@@ -150,6 +171,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                     isDemoMode = migratedUrl.isBlank()
                 ),
                 hasLegacyVault = prefsStore.readHasLegacyVault(),
+                hasAuthToken = authToken.isNotBlank(),
                 mediaItems = applyProgressToList(state.mediaItems),
                 migrationReport = combinedReport,
                 statusBanner = if (report.succeeded && report.migratedItems.isNotEmpty()) {
@@ -200,6 +222,15 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                 currentRoute = route,
                 statusBanner = null
             )
+        }
+        // Live-Daten beim Öffnen der jeweiligen Ansicht vom NAS nachladen
+        when (route) {
+            EntenRoute.CALENDAR -> refreshCalendar()
+            EntenRoute.FILMSTARTS -> refreshFilmStarts()
+            EntenRoute.SMARTHOME -> refreshSmartHome()
+            EntenRoute.NOTIFICATIONS -> refreshNotifications()
+            EntenRoute.STATISTICS -> refreshStatistics()
+            else -> Unit
         }
     }
 
@@ -305,6 +336,68 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(preferences = next) }
     }
 
+    fun loginWithPassword(username: String, password: String, serverUrl: String) {
+        val cleanUrl = serverUrl.trim()
+        val cleanUser = username.trim()
+        if (cleanUrl.isBlank() || cleanUser.isBlank() || password.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    nasStatus = it.nasStatus.copy(
+                        lastError = "Bitte NAS-URL, Benutzername und Passwort eingeben."
+                    )
+                )
+            }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoggingIn = true,
+                    nasStatus = it.nasStatus.copy(lastError = null, serverUrl = cleanUrl)
+                )
+            }
+            nasClient.loginNas(cleanUrl, cleanUser, password).fold(
+                onSuccess = { result ->
+                    prefsStore.saveServerUrl(cleanUrl)
+                    prefsStore.saveActiveUserLabel(result.displayName)
+                    val stored = prefsStore.saveAuthToken(result.token)
+                    authToken = result.token
+                    _uiState.update {
+                        it.copy(
+                            isLoggingIn = false,
+                            hasAuthToken = stored,
+                            nasStatus = it.nasStatus.copy(
+                                serverUrl = cleanUrl,
+                                activeUser = result.displayName,
+                                lastError = null,
+                                isConnected = true,
+                                isDemoMode = false
+                            ),
+                            statusBanner = "Erfolgreich am NAS angemeldet als ${result.displayName}."
+                        )
+                    }
+                    connectAndSyncNas(cleanUrl)
+                    refreshCalendar()
+                    refreshFilmStarts()
+                    refreshSmartHome()
+                    refreshNotifications()
+                    refreshStatistics()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoggingIn = false,
+                            nasStatus = it.nasStatus.copy(
+                                serverUrl = cleanUrl,
+                                lastError = err.localizedMessage ?: "Anmeldung fehlgeschlagen."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
     fun saveUserAndConnect(username: String, serverUrl: String) {
         val cleanUser = username.trim().ifEmpty { "Gast" }
         prefsStore.saveActiveUserLabel(cleanUser)
@@ -315,6 +408,147 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
             )
         }
         connectAndSyncNas(serverUrl)
+    }
+
+    fun refreshCalendar() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCalendar = true, calendarError = null) }
+            nasClient.fetchCalendar(url, authToken).fold(
+                onSuccess = { list -> _uiState.update { it.copy(isLoadingCalendar = false, calendarEntries = list) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingCalendar = false,
+                            calendarError = err.localizedMessage ?: "Kalender konnte nicht geladen werden."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun toggleCalendarFavorite(releaseId: String, favorite: Boolean) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasClient.toggleCalendarFavorite(url, authToken, releaseId, favorite).onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        calendarEntries = state.calendarEntries.map {
+                            if (it.id == releaseId) it.copy(isFavorite = favorite) else it
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshFilmStarts() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingFilmStarts = true, filmStartsError = null) }
+            nasClient.fetchFilmStarts(url, authToken).fold(
+                onSuccess = { list -> _uiState.update { it.copy(isLoadingFilmStarts = false, filmStartEntries = list) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingFilmStarts = false,
+                            filmStartsError = err.localizedMessage ?: "Filmstarts konnten nicht geladen werden."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun toggleFilmStartFavorite(filmId: String, favorite: Boolean) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasClient.toggleFilmStartFavorite(url, authToken, filmId, favorite).onSuccess {
+                _uiState.update { state ->
+                    state.copy(
+                        filmStartEntries = state.filmStartEntries.map {
+                            if (it.id == filmId) it.copy(isFavorite = favorite) else it
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    fun refreshSmartHome() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingSmartHome = true, smartHomeError = null) }
+            nasClient.fetchSmartHome(url, authToken).fold(
+                onSuccess = { snap -> _uiState.update { it.copy(isLoadingSmartHome = false, smartHome = snap) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingSmartHome = false,
+                            smartHomeError = err.localizedMessage ?: "Smart-Home-Status nicht erreichbar."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun sendSmartHomeAction(
+        action: String,
+        volume: Int? = null,
+        muted: Boolean? = null,
+        powerOn: Boolean? = null
+    ) {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasClient.sendSmartHomeCommand(url, authToken, action, volume = volume, muted = muted, powerOn = powerOn).fold(
+                onSuccess = {
+                    _uiState.update { it.copy(smartHomeStatus = "Befehl „$action“ an NAS gesendet.") }
+                    refreshSmartHome()
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(smartHomeError = "Befehl fehlgeschlagen: ${err.localizedMessage ?: "Fehler"}")
+                    }
+                }
+            )
+        }
+    }
+
+    fun refreshNotifications() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            nasClient.fetchNotifications(url, authToken).onSuccess { list ->
+                _uiState.update { it.copy(notifications = list) }
+            }
+        }
+    }
+
+    fun refreshStatistics() {
+        val url = _uiState.value.nasStatus.serverUrl
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingStatistics = true, statisticsError = null) }
+            nasClient.fetchStatistics(url, authToken).fold(
+                onSuccess = { stats -> _uiState.update { it.copy(isLoadingStatistics = false, statistics = stats) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingStatistics = false,
+                            statisticsError = err.localizedMessage ?: "Statistiken konnten nicht geladen werden."
+                        )
+                    }
+                }
+            )
+        }
     }
 
     fun connectAndSyncNas(rawUrl: String) {
@@ -354,7 +588,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                             statusBanner = if (!catalog.isNullOrEmpty()) {
                                 "NAS verbunden (${catalog.size} Einträge geladen)."
                             } else {
-                                "NAS erreichbar ($ms ms). Katalog noch leer oder Format abweichend."
+                                "NAS erreichbar ($ms ms). Anmeldung oder Katalog-Sync erforderlich."
                             }
                         )
                     }
@@ -384,7 +618,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isSendingBroadcast = true, adminBroadcastStatus = null) }
-            val result = nasClient.sendAdminBroadcast(url, type, title, message)
+            val result = nasClient.sendAdminBroadcast(url, authToken, type, title, message)
             result.fold(
                 onSuccess = {
                     val time = SimpleDateFormat("HH:mm", Locale.GERMANY).format(Date())
@@ -607,8 +841,14 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearNotificationsRead() {
+        val url = _uiState.value.nasStatus.serverUrl
         _uiState.update { state ->
             state.copy(notifications = state.notifications.map { it.copy(isRead = true) })
+        }
+        if (url.isNotBlank() && authToken.isNotBlank()) {
+            viewModelScope.launch {
+                nasClient.markAllNotificationsRead(url, authToken)
+            }
         }
     }
 
