@@ -54,7 +54,7 @@ export default defineConfig(() => {
               {
                 name: 'view-library',
                 test: /[\\/]src[\\/]components[\\/]MediaLibraryView\.tsx$/,
-                priority: 8,
+                priority: 12,
               },
               {
                 name: 'lib-nas',

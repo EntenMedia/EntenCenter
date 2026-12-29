@@ -2357,6 +2357,8 @@ export default function App() {
   );
   const [hydratedBackendPath, setHydratedBackendPath] = useState<string | null>(null);
   const [fallbackCardExpanded, setFallbackCardExpanded] = useState(false);
+  const fallbackExpandBtnRef = useRef<HTMLButtonElement | null>(null);
+  const fallbackCollapseBtnRef = useRef<HTMLButtonElement | null>(null);
   const [manualSetupReopen, setManualSetupReopen] = useState(false);
   const [setupFinishBusy, setSetupFinishBusy] = useState(false);
   const [setupChecklistMissing, setSetupChecklistMissing] = useState<NasSetupMissingItem[]>([]);
@@ -16221,69 +16223,102 @@ export default function App() {
             </div>
           )}
 
-          {showSetupBanner && isNasStorageSynced && !fallbackCardExpanded && (
+          {showSetupBanner && !fallbackCardExpanded && (
             <section
-              aria-label="NAS-Einrichtung bereit zum Abschluss"
-              className="rounded-2xl bg-[#121722] border border-emerald-500/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+              aria-label={
+                isNasStorageSynced
+                  ? 'NAS-Einrichtung bereit zum Abschluss'
+                  : 'Statusleiste Lokaler Einrichtungs- und Fallback-Modus'
+              }
+              className={`rounded-xl bg-[#121722] border px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 ${
+                isNasStorageSynced || nasConnStatus === 'connected' || bridgeHealthStatus === 'online'
+                  ? 'border-emerald-500/40'
+                  : 'border-amber-400/45'
+              }`}
             >
-              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span className="font-display text-xs sm:text-sm font-semibold text-white">
-                  NAS / FRITZ!NAS synchronisiert ({effectiveBridgeHost || 'Direkt-Bridge'}
-                  {nasLatencyMs !== null ? ` · ${nasLatencyMs} ms` : ''})
+              <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+                {isNasStorageSynced ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : nasConnStatus === 'connected' || bridgeHealthStatus === 'online' ? (
+                  <HardDrive className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <WifiOff className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span className="font-display text-xs sm:text-sm font-semibold text-white truncate">
+                  {isNasStorageSynced
+                    ? `NAS / FRITZ!NAS synchronisiert (${effectiveBridgeHost || 'Direkt-Bridge'}${nasLatencyMs !== null ? ` · ${nasLatencyMs} ms` : ''})`
+                    : nasConnStatus === 'connected' || bridgeHealthStatus === 'online'
+                      ? `NAS / FRITZ!NAS aktiv (${effectiveBridgeHost || 'Direkt-Bridge'}${nasLatencyMs !== null ? ` · ${nasLatencyMs} ms` : ''})`
+                      : fallbackBuffer?.nasConnection?.storageBridgeMode ||
+                          fallbackBuffer?.nasConnection?.backendProvisioned ||
+                          matchedProvisionedEntry
+                        ? 'NAS-Verbindung bereit — prüfen & abschließen'
+                        : 'Lokaler Einrichtungs- & Fallback-Modus'}
                 </span>
                 {effectiveSyncedBackendPath && (
-                  <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">
+                  <span className="hidden sm:inline-block px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/40 text-[10px] font-mono text-emerald-300">
                     {effectiveSyncedBackendPath}
                   </span>
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isNasStorageSynced && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={setupFinishBusy}
+                      onClick={() => void handleCompleteSetupAndExit(false)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>
+                        {setupFinishBusy
+                          ? 'Prüfe…'
+                          : isSetupCompleted
+                            ? 'Schließen'
+                            : 'Abschließen'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={fallbackSyncBusy}
+                      onClick={() => void handleSyncFallbackBufferToNas(false)}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-emerald-500/40 text-[11px] font-medium text-emerald-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${fallbackSyncBusy ? 'animate-spin' : ''}`} />
+                      <span>Abgleichen</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAppProvisionDialog()}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-sky-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    >
+                      <FolderTree className="w-3 h-3 text-sky-400" />
+                      <span>Dateistruktur</span>
+                    </button>
+                  </>
+                )}
                 <button
+                  ref={fallbackExpandBtnRef}
                   type="button"
-                  disabled={setupFinishBusy}
-                  onClick={() => void handleCompleteSetupAndExit(false)}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                  aria-expanded={false}
+                  aria-controls="fallback-setup-panel"
+                  onClick={() => {
+                    setFallbackCardExpanded(true);
+                    window.requestAnimationFrame(() => fallbackCollapseBtnRef.current?.focus());
+                  }}
+                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-amber-400/50 text-[11px] font-semibold text-amber-200 flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>
-                    {setupFinishBusy
-                      ? 'Prüfe & schließe ab…'
-                      : isSetupCompleted
-                        ? 'Einrichtungs-Panel schließen'
-                        : 'Profileinrichtung abschließen & beenden'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  disabled={fallbackSyncBusy}
-                  onClick={() => void handleSyncFallbackBufferToNas(false)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-emerald-500/40 text-[11px] font-medium text-emerald-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <RefreshCw className={`w-3 h-3 ${fallbackSyncBusy ? 'animate-spin' : ''}`} />
-                  <span>Abgleichen</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openAppProvisionDialog()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-[11px] font-medium text-sky-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <FolderTree className="w-3 h-3 text-sky-400" />
-                  <span>Dateistruktur</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setFallbackCardExpanded(true)}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 transition-colors"
-                >
-                  Optionen
+                  <span>Aufklappen</span>
+                  <ChevronDown className="w-3.5 h-3.5 shrink-0" />
                 </button>
               </div>
             </section>
           )}
 
-          {showSetupBanner && (!isNasStorageSynced || fallbackCardExpanded) && (
+          {showSetupBanner && fallbackCardExpanded && (
             <section
+              id="fallback-setup-panel"
               aria-label="NAS-Einrichtung und Verbindungstest"
               className={`rounded-2xl bg-[#121722] border p-4 sm:p-5 space-y-3 ${
                 nasConnStatus === 'connected' || bridgeHealthStatus === 'online'
@@ -16325,7 +16360,7 @@ export default function App() {
                     type="button"
                     disabled={setupFinishBusy}
                     onClick={() => void handleCompleteSetupAndExit(false)}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                    className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>
@@ -16334,18 +16369,25 @@ export default function App() {
                         : 'Profileinrichtung abschließen & beenden'}
                     </span>
                   </button>
-                  {(isNasStorageSynced || isSetupCompleted) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFallbackCardExpanded(false);
-                        if (isSetupCompleted) setManualSetupReopen(false);
-                      }}
-                      className="px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-emerald-500/40 text-[11px] text-emerald-200 shrink-0"
-                    >
-                      {isSetupCompleted ? 'Schließen' : 'Einklappen'}
-                    </button>
-                  )}
+                  <button
+                    ref={fallbackCollapseBtnRef}
+                    type="button"
+                    aria-expanded={true}
+                    aria-controls="fallback-setup-panel"
+                    onClick={() => {
+                      const reopenClosed = isSetupCompleted;
+                      setFallbackCardExpanded(false);
+                      if (reopenClosed) {
+                        setManualSetupReopen(false);
+                      } else {
+                        window.requestAnimationFrame(() => fallbackExpandBtnRef.current?.focus());
+                      }
+                    }}
+                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-amber-400/50 text-[11px] font-semibold text-amber-200 flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  >
+                    <span>{isSetupCompleted ? 'Schließen' : 'Einklappen'}</span>
+                    <ChevronDown className="w-3.5 h-3.5 rotate-180 shrink-0" />
+                  </button>
                   <button
                     type="button"
                     disabled={nasWakeBusy}

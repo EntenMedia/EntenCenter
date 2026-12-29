@@ -2757,42 +2757,43 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       className="min-h-screen bg-[#0B0E14] text-slate-100 flex items-center justify-center pl-[max(1rem,var(--app-tv-overscan-x,0px))] pr-[max(1rem,var(--app-tv-overscan-x,0px))] sm:px-6 pt-[max(1rem,calc(1rem+var(--app-top-clearance,0px)))] pb-[max(1rem,calc(1rem+var(--app-safe-bottom,0px)+var(--app-bottom-clearance,0px)))]"
     >
       {entryPage === 'start' ? (
-        <div className="w-full max-w-lg border border-slate-800/85 bg-[#121722] rounded-2xl overflow-hidden shadow-2xl">
-          {/* Oben mittig: Enten-Center-Logo + Titel */}
-          <div className="bg-[#0F141E] px-6 pt-8 pb-6 border-b border-slate-800/80 flex flex-col items-center text-center">
+        <div className="w-full max-w-lg md:max-w-4xl border border-slate-800/85 bg-[#121722] rounded-2xl overflow-hidden shadow-2xl md:grid md:grid-cols-12">
+          {/* Links (im Querformat) bzw. oben (am Handy): Logo, Titel & Infotext */}
+          <div className="md:col-span-5 bg-[#0F141E] px-5 pt-6 pb-5 md:p-6 border-b md:border-b-0 md:border-r border-slate-800/80 flex flex-col items-center md:justify-center text-center gap-3 md:gap-4">
             <img
               src={MARCENTE_ASSETS.duckMascot}
               alt="EntenCenter Logo"
               referrerPolicy="no-referrer"
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-amber-400/50 shadow-lg shadow-amber-500/10"
+              className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-amber-400/50 shadow-lg shadow-amber-500/10"
             />
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white mt-4">
-              EntenCenter
-            </h1>
-            <p className="text-xs text-amber-300/90 font-medium mt-1">
-              Deine private Heim-NAS Mediathek
-            </p>
-          </div>
-
-          <div className="p-6 sm:p-8 space-y-6">
+            <div>
+              <h1 className="font-display text-2xl lg:text-3xl font-bold tracking-tight text-white">
+                EntenCenter
+              </h1>
+              <p className="text-xs text-amber-300/90 font-medium mt-1">
+                Deine private Heim-NAS Mediathek
+              </p>
+            </div>
             {/* Infotext über das Enten-Center */}
-            <div className="rounded-xl bg-[#0B0E14]/80 border border-slate-800/90 p-4 space-y-2">
-              <p className="text-sm text-slate-300 leading-relaxed">
+            <div className="w-full rounded-xl bg-[#0B0E14]/80 border border-slate-800/90 p-3.5 text-left space-y-1.5">
+              <p className="text-xs sm:text-[13px] text-slate-300 leading-relaxed">
                 Mit <span className="font-semibold text-white">EntenCenter</span> verwaltest und
                 streamst du deine eigenen Filme, Serien, Musik und Bilder direkt von deinem lokalen
                 Heim-NAS — auf Android TV, Tablet und Smartphone sowie im Browser.
               </p>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <p className="text-[11px] sm:text-xs text-slate-400 leading-relaxed">
                 Eigene Profile mit FSK-Altersfreigabe, persönliche Watchlists &amp;
                 Sternenbewertungen, der integrierte Enten Player sowie der Serienkalender &amp;
                 Enten-Radar bleiben vollständig unter deiner Kontrolle.
               </p>
             </div>
+          </div>
 
+          <div className="md:col-span-7 p-5 sm:p-6 flex flex-col justify-center gap-3.5 md:gap-4">
             {bootstrap && !bootstrap.hasAdmin && (
               <div
                 role="status"
-                className="p-3 rounded-lg bg-amber-400/10 border border-amber-400/40 text-xs text-amber-200 flex items-start gap-2.5"
+                className="p-2.5 rounded-lg bg-amber-400/10 border border-amber-400/40 text-xs text-amber-200 flex items-start gap-2.5"
               >
                 <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                 <span>
@@ -2803,7 +2804,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             )}
 
             {/* Punkt "Anmelden" mit den nötigen Feldern und "OK" */}
-            <form onSubmit={handleLogin} className="space-y-4">
+            <form onSubmit={handleLogin} className="space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
                   <LogIn className="w-4 h-4 text-amber-400" />
@@ -2812,7 +2813,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowStartNasField((v) => !v)}
-                  className="text-[11px] text-slate-400 hover:text-amber-300 transition-colors"
+                  className="text-[11px] text-slate-400 hover:text-amber-300 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
                 >
                   {showStartNasField ? 'NAS-Adresse ausblenden' : 'NAS-Adresse angeben'}
                 </button>
@@ -2822,7 +2823,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                 <div>
                   <label
                     htmlFor="start-home-nas-url"
-                    className="block text-xs font-medium text-slate-300 mb-1.5"
+                    className="block text-xs font-medium text-slate-300 mb-1"
                   >
                     NAS- / Server-Adresse
                   </label>
@@ -2839,7 +2840,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                       }}
                       placeholder="z. B. http://192.168.178.50:3000 oder fritz.box"
                       autoComplete="url"
-                      className="w-full pl-10 pr-4 py-2.5 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
+                      className="w-full pl-10 pr-4 py-2 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm font-mono text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
                     />
                   </div>
                 </div>
@@ -2848,7 +2849,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <div>
                 <label
                   htmlFor="start-login-username"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-slate-300 mb-1"
                 >
                   Benutzername
                 </label>
@@ -2863,7 +2864,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder="Benutzernamen eingeben"
                     autoComplete="username"
-                    className="w-full pl-10 pr-4 py-2.5 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
+                    className="w-full pl-10 pr-4 py-2 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
                   />
                 </div>
               </div>
@@ -2871,7 +2872,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <div>
                 <label
                   htmlFor="start-login-password"
-                  className="block text-xs font-medium text-slate-300 mb-1.5"
+                  className="block text-xs font-medium text-slate-300 mb-1"
                 >
                   Passwort
                 </label>
@@ -2885,13 +2886,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Passwort eingeben"
                     autoComplete="current-password"
-                    className="w-full pl-10 pr-10 py-2.5 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
+                    className="w-full pl-10 pr-10 py-2 bg-[#0B0E14] border border-slate-800 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 transition-colors"
                   />
                   <button
                     type="button"
                     onClick={() => setShowStartPassword((v) => !v)}
                     aria-label={showStartPassword ? 'Passwort verbergen' : 'Passwort anzeigen'}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 rounded"
                   >
                     {showStartPassword ? (
                       <EyeOff className="w-4 h-4" />
@@ -2905,7 +2906,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               {error && (
                 <div
                   role="alert"
-                  className="p-3 rounded-lg bg-red-950/50 border border-red-800/70 text-xs text-red-200"
+                  className="p-2.5 rounded-lg bg-red-950/50 border border-red-800/70 text-xs text-red-200"
                 >
                   {error}
                 </div>
@@ -2914,7 +2915,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <button
                 type="submit"
                 disabled={loading || fritzLoading}
-                className="w-full py-2.5 px-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2"
+                className="w-full py-2.5 px-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 font-semibold text-sm rounded-lg transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#121722]"
               >
                 <span>{loading ? 'Anmelden…' : 'OK'}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -2922,7 +2923,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             </form>
 
             {/* Unten drunter: Button zur Registrierung */}
-            <div className="pt-4 border-t border-slate-800/80 space-y-2.5 text-center">
+            <div className="pt-3 border-t border-slate-800/80 space-y-2 text-center">
               <p className="text-xs text-slate-400">
                 Noch kein Profil oder NAS noch nicht eingerichtet?
               </p>
@@ -2934,7 +2935,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   switchMode('register');
                   setEntryPage('legacy');
                 }}
-                className="w-full py-2.5 px-4 rounded-lg bg-[#0B0E14] hover:bg-slate-800/90 border border-slate-700 hover:border-amber-400/60 text-slate-100 font-semibold text-sm transition-colors flex items-center justify-center gap-2"
+                className="w-full py-2 px-4 rounded-lg bg-[#0B0E14] hover:bg-slate-800/90 border border-slate-700 hover:border-amber-400/60 text-slate-100 font-semibold text-sm transition-colors flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
               >
                 <UserPlus className="w-4 h-4 text-amber-400" />
                 <span>Registrierung</span>
