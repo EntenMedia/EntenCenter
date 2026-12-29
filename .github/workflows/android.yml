@@ -125,34 +125,26 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Release-APK unsigniert bauen & per apksigner + lineage signieren
+      - name: Release-APK unsigniert bauen & per apksigner signieren
         env:
           OLD_KEYSTORE_BASE64: ${{ secrets.OLD_KEYSTORE_BASE64 }}
           OLD_KEYSTORE_PASSWORD: ${{ secrets.OLD_KEYSTORE_PASSWORD }}
           OLD_KEY_ALIAS: ${{ secrets.OLD_KEY_ALIAS }}
           OLD_KEY_PASSWORD: ${{ secrets.OLD_KEY_PASSWORD }}
-          NEW_KEYSTORE_BASE64: ${{ secrets.NEW_KEYSTORE_BASE64 }}
-          NEW_KEYSTORE_PASSWORD: ${{ secrets.NEW_KEYSTORE_PASSWORD }}
-          NEW_KEY_ALIAS: ${{ secrets.NEW_KEY_ALIAS }}
-          NEW_KEY_PASSWORD: ${{ secrets.NEW_KEY_PASSWORD }}
-          SIGNING_LINEAGE_BASE64: ${{ secrets.SIGNING_LINEAGE_BASE64 }}
         run: |
           set -euo pipefail
-          if [ -z "$OLD_KEYSTORE_BASE64" ] || [ -z "$NEW_KEYSTORE_BASE64" ] || [ -z "$SIGNING_LINEAGE_BASE64" ]; then
-            echo "Hinweis: Key-Rotation-Secrets fehlen noch (OLD_KEYSTORE_BASE64, NEW_KEYSTORE_BASE64, SIGNING_LINEAGE_BASE64). Keine signierte Release-APK erstellt."
+          if [ -z "$OLD_KEYSTORE_BASE64" ] || [ -z "$OLD_KEYSTORE_PASSWORD" ] || [ -z "$OLD_KEY_ALIAS" ]; then
+            echo "Hinweis: Signatur-Secrets fehlen (OLD_KEYSTORE_BASE64, OLD_KEYSTORE_PASSWORD, OLD_KEY_ALIAS). Keine signierte Release-APK erstellt."
             echo "HAS_RELEASE_APK=false" >> "$GITHUB_ENV"
             exit 0
           fi
+          export OLD_KEY_PASSWORD="${OLD_KEY_PASSWORD:-$OLD_KEYSTORE_PASSWORD}"
 
           # Unsigniert bauen (kein my-upload-key.jks / STORE_PASSWORD erforderlich)
           ./gradlew --init-script gradle/ci-unsigned-release.init.gradle :app:assembleRelease --no-daemon
 
-          OLD_KS="${RUNNER_TEMP}/old-release.p12"
-          NEW_KS="${RUNNER_TEMP}/new-release.p12"
-          LINEAGE="${RUNNER_TEMP}/signing.lineage"
-          printf '%s' "$OLD_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$OLD_KS"
-          printf '%s' "$NEW_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$NEW_KS"
-          printf '%s' "$SIGNING_LINEAGE_BASE64" | tr -d '[:space:]' | base64 -d > "$LINEAGE"
+          KS="${RUNNER_TEMP}/release-keystore"
+          printf '%s' "$OLD_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KS"
 
           RAW_APK="$(ls -1 app/build/outputs/apk/release/*.apk | head -n 1)"
           ALIGNED_APK="${RUNNER_TEMP}/EntenCenter-aligned.apk"
@@ -160,17 +152,10 @@ jobs:
 
           "$BUILD_TOOLS_DIR/zipalign" -f -p 4 "$RAW_APK" "$ALIGNED_APK"
           "$BUILD_TOOLS_DIR/apksigner" sign \
-            --ks "$OLD_KS" \
+            --ks "$KS" \
             --ks-key-alias "$OLD_KEY_ALIAS" \
-            --ks-pass "pass:${OLD_KEYSTORE_PASSWORD}" \
-            --key-pass "pass:${OLD_KEY_PASSWORD}" \
-            --next-signer \
-            --ks "$NEW_KS" \
-            --ks-key-alias "$NEW_KEY_ALIAS" \
-            --ks-pass "pass:${NEW_KEYSTORE_PASSWORD}" \
-            --key-pass "pass:${NEW_KEY_PASSWORD}" \
-            --lineage "$LINEAGE" \
-            --rotation-min-sdk-version 28 \
+            --ks-pass env:OLD_KEYSTORE_PASSWORD \
+            --key-pass env:OLD_KEY_PASSWORD \
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
@@ -178,7 +163,7 @@ jobs:
             "$ALIGNED_APK"
 
           "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$SIGNED_APK"
-          rm -f "$OLD_KS" "$NEW_KS" "$LINEAGE" "$ALIGNED_APK"
+          rm -f "$KS" "$ALIGNED_APK"
           echo "HAS_RELEASE_APK=true" >> "$GITHUB_ENV"
           echo "SIGNED_APK_PATH=$SIGNED_APK" >> "$GITHUB_ENV"
 
@@ -200,5 +185,5 @@ jobs:
           gh release create "$RELEASE_TAG" \
             "$SIGNED_APK_PATH" \
             --title "EntenCenter ${RELEASE_TAG}" \
-            --notes "Signierte Release-APK (Run #${GITHUB_RUN_NUMBER}, Rotation ab Android 9 / API 28, kompatibel bis minSdk 24)." \
+            --notes "Signierte Release-APK (Run #${GITHUB_RUN_NUMBER})." \
             --target "${GITHUB_SHA}"
