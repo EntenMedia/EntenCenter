@@ -15,7 +15,8 @@ data class NasLoginResult(
     val token: String,
     val username: String,
     val displayName: String,
-    val role: String
+    val role: String,
+    val directUrl: String? = null
 )
 
 /**
@@ -23,7 +24,7 @@ data class NasLoginResult(
  * Endpunkte und Payload-Felder entsprechen exakt `server.ts`.
  * Antwortet kein Server, greift die Direktanmeldung [DirectNasBridge].
  */
-class NasApiClient {
+class NasApiClient(private val savedLogin: () -> SavedLoginData = { SavedLoginData() }) {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
@@ -38,7 +39,7 @@ class NasApiClient {
         return this
     }
 
-    suspend fun pingHealth(baseUrl: String): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun pingHealth(baseUrl: String, authToken: String = ""): Result<Int> = withContext(Dispatchers.IO) {
         val clean = normalizeBaseUrl(baseUrl)
         if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Keine NAS-URL gesetzt."))
         val start = System.nanoTime()
@@ -52,19 +53,34 @@ class NasApiClient {
         } catch (e: Exception) {
             Result.failure(e)
         }
-        if (serverResult.isFailure && DirectNasBridge.isReachable(clean)) Result.success(elapsed()) else serverResult
+        if (serverResult.isFailure && DirectNasBridge.isReachable(clean, authToken)) Result.success(elapsed()) else serverResult
     }
 
     suspend fun loginNas(
         baseUrl: String,
         username: String,
-        password: String
+        password: String,
+        nasUser: String = "",
+        nasPassword: String = ""
     ): Result<NasLoginResult> = withContext(Dispatchers.IO) {
         val clean = normalizeBaseUrl(baseUrl)
-        if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Bitte zuerst die NAS-Server-URL eingeben."))
         if (username.isBlank() || password.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Bitte Benutzername und Passwort eingeben."))
         }
+        fun direct(): Result<NasLoginResult> =
+            DirectLoginResolver.resolve(savedLogin(), clean, username, password, nasUser, nasPassword)
+                .fold(
+                    onSuccess = { target ->
+                        DirectNasBridge.login(target).map { result ->
+                            if (clean.isNotBlank()) result else {
+                                val scheme = if (target.useTls) "https" else "http"
+                                result.copy(directUrl = "$scheme://${target.host}")
+                            }
+                        }
+                    },
+                    onFailure = { Result.failure(it) }
+                )
+        if (clean.isBlank()) return@withContext direct()
         try {
             val payload = JSONObject()
                 .put("username", username.trim())
@@ -76,7 +92,7 @@ class NasApiClient {
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 if (resp.code == 400 || resp.code == 404) {
-                    return@withContext DirectNasBridge.login(clean, username, password)
+                    return@withContext direct()
                 }
                 if (!resp.isSuccessful) {
                     val serverError = runCatching { JSONObject(body).optString("error", "") }.getOrDefault("")
@@ -103,7 +119,7 @@ class NasApiClient {
                 )
             }
         } catch (e: Exception) {
-            DirectNasBridge.login(clean, username, password)
+            direct()
         }
     }
 

@@ -768,7 +768,7 @@ fun AdminTvScreen(
 @Composable
 fun LoginNasTvScreen(
     state: EntenUiState,
-    onLogin: (String, String, String) -> Unit,
+    onLogin: (String, String, String, String, String) -> Unit,
     onReconnectWithToken: (String, String) -> Unit,
     onRunMigration: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -778,6 +778,8 @@ fun LoginNasTvScreen(
         mutableStateOf(if (state.nasStatus.activeUser == "Gast") "" else state.nasStatus.activeUser)
     }
     var password by remember { mutableStateOf("") }
+    var nasUser by remember { mutableStateOf("") }
+    var nasPassword by remember { mutableStateOf("") }
     var serverUrl by remember(state.nasStatus.serverUrl) { mutableStateOf(state.nasStatus.serverUrl) }
 
     Column(
@@ -803,7 +805,7 @@ fun LoginNasTvScreen(
                 Text("Anmeldung & Heim-NAS verbinden", style = MaterialTheme.typography.headlineMedium, color = palette.textPrimary)
             }
             Text(
-                text = "Echte Anmeldung gegen deine bestehende EntenCenter2-Benutzerdatenbank (POST /api/nas/login). Das Token wird verschlüsselt über SecureVaultHelper gespeichert.",
+                text = "Anmeldung am EntenCenter-Server. Antwortet keiner, wird die FRITZ!Box direkt mit den gespeicherten NAS-Daten verbunden. Die NAS-Felder sind nur ohne gespeicherte Daten nötig.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = palette.textSecondary
             )
@@ -845,7 +847,7 @@ fun LoginNasTvScreen(
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
-                label = { Text("NAS-Server-URL (z. B. http://192.168.178.100:3000)") },
+                label = { Text("Server- oder NAS-Adresse (optional, z. B. fritz.box)") },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = palette.accent400,
@@ -858,11 +860,45 @@ fun LoginNasTvScreen(
                     .testTag("login_server_url_input")
             )
 
+            OutlinedTextField(
+                value = nasUser,
+                onValueChange = { nasUser = it },
+                label = { Text("NAS-Benutzer (optional)") },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent400,
+                    unfocusedBorderColor = palette.borderStrong,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login_nas_user_input")
+            )
+
+            OutlinedTextField(
+                value = nasPassword,
+                onValueChange = { nasPassword = it },
+                label = { Text("NAS-Passwort (optional)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = palette.accent400,
+                    unfocusedBorderColor = palette.borderStrong,
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("login_nas_password_input")
+            )
+
             state.nasStatus.lastError?.let { err -> ErrorBannerCard(err) }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 EntenPrimaryButton(
-                    onClick = { onLogin(username, password, serverUrl) },
+                    onClick = { onLogin(username, password, serverUrl, nasUser, nasPassword) },
                     enabled = !state.isLoggingIn,
                     testTag = "login_connect_button"
                 ) {

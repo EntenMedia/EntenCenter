@@ -20,6 +20,7 @@ import com.example.data.FirebaseEntenAiRepository
 import com.example.data.ImageGenSize
 import com.example.data.MediaCategory
 import com.example.data.NasApiClient
+import com.example.data.SavedLoginData
 import com.example.data.NasStatus
 import com.example.data.NotificationItem
 import com.example.data.PlayerSettings
@@ -134,7 +135,13 @@ data class EntenUiState(
 class EntenAppViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefsStore = EntenPrefsStore(application)
-    private val nasClient = NasApiClient()
+    private val nasClient = NasApiClient {
+        SavedLoginData(
+            profileJson = prefsStore.readMigratedJson(EntenPrefsStore.KEY_MIGRATED_SAVED_NAS_PROFILE),
+            vaultJson = de.entencenter.app.SecureVaultHelper.loadMultiNasVault(application),
+            bufferJson = prefsStore.readOnboardingBuffer()
+        )
+    }
     private val nasAdminClient = NasAdminApiClient()
     private val downloadManager = TvDownloadManager(application)
     val updater = AppUpdater(application)
@@ -502,14 +509,20 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         _uiState.update { it.copy(preferences = next) }
     }
 
-    fun loginWithPassword(username: String, password: String, serverUrl: String) {
+    fun loginWithPassword(
+        username: String,
+        password: String,
+        serverUrl: String,
+        nasUser: String = "",
+        nasPassword: String = ""
+    ) {
         val cleanUrl = serverUrl.trim()
         val cleanUser = username.trim()
-        if (cleanUrl.isBlank() || cleanUser.isBlank() || password.isBlank()) {
+        if (cleanUser.isBlank() || password.isBlank()) {
             _uiState.update {
                 it.copy(
                     nasStatus = it.nasStatus.copy(
-                        lastError = "Bitte NAS-URL, Benutzername und Passwort eingeben."
+                        lastError = "Bitte Benutzername und Passwort eingeben."
                     )
                 )
             }
@@ -522,9 +535,10 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                     nasStatus = it.nasStatus.copy(lastError = null, serverUrl = cleanUrl)
                 )
             }
-            nasClient.loginNas(cleanUrl, cleanUser, password).fold(
+            nasClient.loginNas(cleanUrl, cleanUser, password, nasUser, nasPassword).fold(
                 onSuccess = { result ->
-                    prefsStore.saveServerUrl(cleanUrl)
+                    val targetUrl = result.directUrl ?: cleanUrl
+                    prefsStore.saveServerUrl(targetUrl)
                     prefsStore.saveActiveUserLabel(result.displayName)
                     val stored = prefsStore.saveAuthToken(result.token)
                     authToken = result.token
@@ -533,7 +547,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                             isLoggingIn = false,
                             hasAuthToken = stored,
                             nasStatus = it.nasStatus.copy(
-                                serverUrl = cleanUrl,
+                                serverUrl = targetUrl,
                                 activeUser = result.displayName,
                                 lastError = null,
                                 isConnected = true,
@@ -542,7 +556,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
                             statusBanner = "Erfolgreich am NAS angemeldet als ${result.displayName}."
                         )
                     }
-                    connectAndSyncNas(cleanUrl)
+                    connectAndSyncNas(targetUrl)
                     refreshCalendar()
                     refreshFilmStarts()
                     refreshSmartHome()
@@ -735,7 +749,7 @@ class EntenAppViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val tokenSnapshot = authToken
             val (health, catalog) = coroutineScope {
-                val healthDeferred = async { nasClient.pingHealth(cleanUrl) }
+                val healthDeferred = async { nasClient.pingHealth(cleanUrl, tokenSnapshot) }
                 val catalogDeferred = async { nasClient.fetchCatalog(cleanUrl, tokenSnapshot) }
                 healthDeferred.await() to catalogDeferred.await().getOrNull()
             }

@@ -21,42 +21,61 @@ object DirectNasBridge {
 
     fun isDirectToken(token: String): Boolean = token.startsWith(PREFIX)
 
-    private fun hostOf(url: String): String =
-        url.trim().substringAfter("://").substringBefore("/").substringBefore(":")
+    private fun hostOf(url: String): String = DirectLoginResolver.hostOf(url)
 
-    fun isReachable(url: String): Boolean =
-        runCatching { FritzBoxSessionHelper.probeLoginSid(hostOf(url)) != null }.getOrDefault(false)
+    private fun secretOf(token: String): JSONObject =
+        JSONObject(String(Base64.decode(token.removePrefix(PREFIX), Base64.NO_WRAP), Charsets.UTF_8))
 
-    fun login(url: String, username: String, password: String): Result<NasLoginResult> = runCatching {
+    fun isReachable(url: String, token: String = ""): Boolean = runCatching {
+        val stored = if (isDirectToken(token)) secretOf(token).optString("h") else ""
+        FritzBoxSessionHelper.probeLoginSid(stored.ifBlank { hostOf(url) }) != null
+    }.getOrDefault(false)
+
+    fun login(target: DirectTarget): Result<NasLoginResult> = runCatching {
         val request = JSONObject()
-            .put("host", hostOf(url))
-            .put("username", username.trim())
-            .put("password", password)
+            .put("host", target.host)
+            .put("port", target.port)
+            .put("useTls", target.useTls)
+            .put("username", target.nasUser)
+            .put("password", target.nasPassword)
         val auth = JSONObject(FritzBoxSessionHelper.authenticateAndReuseSid(request.toString(), true))
         if (!auth.optBoolean("ok", false)) {
             throw IllegalStateException(auth.optString("error", "Direkte NAS-Anmeldung fehlgeschlagen."))
         }
         val user = auth.optString("selectedUser", "")
-            .takeIf { it.isNotBlank() && it != "null" } ?: username.trim()
-        val secret = JSONObject().put("u", user).put("p", password).toString()
+            .takeIf { it.isNotBlank() && it != "null" } ?: target.nasUser
+        val secret = JSONObject()
+            .put("u", user)
+            .put("p", target.nasPassword)
+            .put("h", target.host)
+            .put("port", target.port)
+            .put("tls", target.useTls)
+            .toString()
         val token = PREFIX + Base64.encodeToString(secret.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         synchronized(this) { cacheKey = "" }
-        NasLoginResult(token = token, username = user, displayName = user, role = "user")
+        NasLoginResult(
+            token = token,
+            username = target.username,
+            displayName = target.displayName,
+            role = target.role
+        )
     }
 
     @Synchronized
     fun catalog(url: String, token: String): Result<List<EntenMediaItem>> = runCatching {
-        val host = hostOf(url)
+        val secret = secretOf(token)
+        val host = secret.optString("h").ifBlank { hostOf(url) }
         val key = "$host|$token"
         if (key == cacheKey) return@runCatching cache
 
-        val secret = JSONObject(
-            String(Base64.decode(token.removePrefix(PREFIX), Base64.NO_WRAP), Charsets.UTF_8)
-        )
         val user = secret.getString("u")
         val password = secret.getString("p")
+        val useTls = secret.optBoolean("tls", false)
+        val nasPort = secret.optInt("port", if (useTls) 443 else 80)
         val request = JSONObject()
             .put("host", host)
+            .put("port", nasPort)
+            .put("useTls", useTls)
             .put("username", user)
             .put("password", password)
             .put("maxFiles", MAX_FILES)
@@ -85,7 +104,8 @@ object DirectNasBridge {
                         JSONObject()
                             .put("protocol", "fritz_upnp")
                             .put("host", host)
-                            .put("port", 445)
+                            .put("port", nasPort)
+                            .put("useTls", useTls)
                             .put("shareOrPath", "FRITZ.NAS")
                             .put("isFritzBox", true)
                             .put("username", user)

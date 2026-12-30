@@ -416,7 +416,9 @@ private fun EntenCenterRootShell(
                         )
                         EntenRoute.LOGIN -> LoginNasTvScreen(
                             state = state,
-                            onLogin = { u, p, url -> viewModel.loginWithPassword(u, p, url) },
+                            onLogin = { u, p, url, nasUser, nasPassword ->
+                                viewModel.loginWithPassword(u, p, url, nasUser, nasPassword)
+                            },
                             onReconnectWithToken = { u, url -> viewModel.saveUserAndConnect(u, url) },
                             onRunMigration = { viewModel.runNativeMigrationNow() }
                         )
