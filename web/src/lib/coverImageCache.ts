@@ -17,20 +17,29 @@ function shouldRetainCoverUrl(url: string): boolean {
 export function markCoverUrlLoaded(rawUrl?: string | null): void {
   const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!url || !shouldRetainCoverUrl(url)) return;
-  loadedCoverUrlSet.add(url);
 
-  if (typeof Image === 'undefined') return;
+  if (typeof Image === 'undefined') {
+    loadedCoverUrlSet.add(url);
+    return;
+  }
   const existing = retainedCoverImageMap.get(url);
   if (existing) {
-    // Refresh LRU order
+    // Refresh LRU order without allocating a duplicate Image instance
     retainedCoverImageMap.delete(url);
     retainedCoverImageMap.set(url, existing);
     return;
   }
+  if (loadedCoverUrlSet.has(url)) return;
+  loadedCoverUrlSet.add(url);
 
   const img = new Image();
   img.referrerPolicy = 'no-referrer';
   img.decoding = 'async';
+  try {
+    (img as HTMLImageElement & { fetchPriority?: 'high' | 'low' | 'auto' }).fetchPriority = 'low';
+  } catch {
+    // ältere WebViews ignorieren fetchPriority
+  }
   img.src = url;
   retainedCoverImageMap.set(url, img);
 

@@ -1360,11 +1360,11 @@ class PhoneTabletWebActivity : ComponentActivity() {
                 val nowUptime = SystemClock.uptimeMillis()
                 val eventAgeMs = nowUptime - event.eventTime
                 if (event.repeatCount > 0) {
-                    if (eventAgeMs > 140L) {
+                    if (eventAgeMs > 220L) {
                         suppressedTvDpadUpMask = suppressedTvDpadUpMask or dpadBit
                         return true
                     }
-                    if (event.keyCode == lastTvDpadKeyCode && (event.eventTime - lastTvDpadRepeatTimeMs) < 36L) {
+                    if (event.keyCode == lastTvDpadKeyCode && (event.eventTime - lastTvDpadRepeatTimeMs) < 24L) {
                         suppressedTvDpadUpMask = suppressedTvDpadUpMask or dpadBit
                         return true
                     }

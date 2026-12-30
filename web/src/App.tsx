@@ -3257,28 +3257,61 @@ export default function App() {
   const tvSectionFocusRafRef = useRef<number | null>(null);
   const [profileMounted, setProfileMounted] = useState<boolean>(() => section === 'profile');
 
-  // Handy/Tablet: alle Menüseiten kurz nach dem Start im Leerlauf vorladen, damit sie sofort öffnen.
+  // Handy/Tablet: alle Menüseiten kurz nach dem Start in parallelen Batches vorladen,
+  // damit Untermenüs ohne Wartezeit öffnen.
   useEffect(() => {
     if (document.documentElement.dataset.isTv === 'true') return;
-    const loaders = [
-      loadSeriesCalendarView,
-      loadFilmStartsView,
-      loadStatisticsView,
-      loadGeminiAssistantView,
-      loadProfileView,
-      loadAdminView,
-      loadNotificationsView,
-      loadSystemUpdateView,
-      loadDownloadsView,
+    const batches: Array<Array<() => Promise<unknown>>> = [
+      [loadProfileView, loadDownloadsView, loadSeriesCalendarView],
+      [loadFilmStartsView, loadStatisticsView, loadNotificationsView],
+      [loadGeminiAssistantView, loadAdminView, loadSystemUpdateView],
     ];
-    let timer = window.setTimeout(function next() {
-      const load = loaders.shift();
-      if (!load) return;
-      void load().catch(() => undefined);
-      timer = window.setTimeout(next, 150);
-    }, 1500);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let timer: number | null = null;
+    let idleId: number | null = null;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+
+    const runNextBatch = () => {
+      if (cancelled) return;
+      const batch = batches.shift();
+      if (!batch) return;
+      void Promise.allSettled(batch.map((fn) => fn())).then(() => {
+        if (!cancelled && batches.length > 0) {
+          timer = window.setTimeout(runNextBatch, 60);
+        }
+      });
+    };
+
+    if (typeof win.requestIdleCallback === 'function') {
+      idleId = win.requestIdleCallback(runNextBatch, { timeout: 500 });
+    } else {
+      timer = window.setTimeout(runNextBatch, 250);
+    }
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
+    };
   }, []);
+
+  // Sobald das mobile Menü geöffnet wird, noch fehlende Untermenü-Chunks sofort parallel anstoßen.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    void loadProfileView().catch(() => undefined);
+    void loadDownloadsView().catch(() => undefined);
+    void loadSeriesCalendarView().catch(() => undefined);
+    void loadFilmStartsView().catch(() => undefined);
+    void loadStatisticsView().catch(() => undefined);
+    void loadNotificationsView().catch(() => undefined);
+    void loadGeminiAssistantView().catch(() => undefined);
+    void loadAdminView().catch(() => undefined);
+    void loadSystemUpdateView().catch(() => undefined);
+  }, [mobileMenuOpen]);
 
   const navigateToSection = useCallback(
     (targetSection: SectionId, closeMobile = false) => {
@@ -3289,17 +3322,19 @@ export default function App() {
       }
       setNotificationsOpen(false);
       setNasStatusMenuOpen(false);
-      preloadSectionChunk(targetSection);
-      if (targetSection === 'profile') {
-        setProfileMounted(true);
-      }
-      setSection(targetSection);
-      if (targetSection === 'library') {
-        setHomeResetSignal((n) => n + 1);
-      }
       if (closeMobile) {
         setMobileMenuOpen(false);
       }
+      preloadSectionChunk(targetSection);
+      startTransition(() => {
+        if (targetSection === 'profile') {
+          setProfileMounted(true);
+        }
+        setSection(targetSection);
+        if (targetSection === 'library') {
+          setHomeResetSignal((n) => n + 1);
+        }
+      });
       scrollViewportToTop();
       if (
         typeof document !== 'undefined' &&
@@ -4026,12 +4061,16 @@ export default function App() {
       const desktopSidebar = getCachedDesktopSidebar();
       const headerEl = getCachedAppHeader();
       const mainEl = getCachedAppMain();
-      const rawFallbackBar =
-        mainEl?.querySelector<HTMLElement>('[data-dp-fallback-bar="true"]') ?? null;
-      const fallbackBarEl =
-        rawFallbackBar && !rawFallbackBar.hidden && rawFallbackBar.getClientRects().length > 0
-          ? rawFallbackBar
-          : null;
+      const activeFallbackBar = activeEl?.closest<HTMLElement>('[data-dp-fallback-bar="true"]') ?? null;
+      let fallbackBarEl: HTMLElement | null =
+        activeFallbackBar && !activeFallbackBar.hidden ? activeFallbackBar : null;
+      if (!fallbackBarEl && (direction === 'down' || direction === 'up')) {
+        const rawFallbackBar =
+          mainEl?.querySelector<HTMLElement>('[data-dp-fallback-bar="true"]') ?? null;
+        if (rawFallbackBar && !rawFallbackBar.hidden && rawFallbackBar.getClientRects().length > 0) {
+          fallbackBarEl = rawFallbackBar;
+        }
+      }
       let cachedMainScope: HTMLElement | null | undefined;
       const getActiveMainScope = (): HTMLElement | null => {
         if (cachedMainScope === undefined) {
@@ -4042,7 +4081,7 @@ export default function App() {
 
       const inSidebar = Boolean(activeEl && desktopSidebar?.contains(activeEl));
       const inHeader = Boolean(activeEl && headerEl?.contains(activeEl));
-      const inFallbackBar = Boolean(activeEl && fallbackBarEl?.contains(activeEl));
+      const inFallbackBar = Boolean(activeFallbackBar && fallbackBarEl === activeFallbackBar);
 
       // 4. Sidebar navigation (works on all sections including EntenTheke)
       if (inSidebar && desktopSidebar) {

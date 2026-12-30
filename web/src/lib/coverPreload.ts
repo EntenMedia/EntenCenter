@@ -1,17 +1,40 @@
 import { useEffect, useState } from 'react';
 
-// Lädt Cover im Hintergrund in den Browser-Cache, höchstens MAX_PARALLEL gleichzeitig.
-const MAX_PARALLEL = 6;
+// Lädt Cover im Hintergrund mit niedriger Priorität in den Browser-Cache.
+// MAX_PARALLEL = 4 lässt auf HTTP/1.1-Hosts Kapazität für direkt sichtbare <img>-Elemente frei.
+const MAX_PARALLEL = 4;
+const MAX_REQUESTED_CACHE = 400;
+const MAX_QUEUE_LENGTH = 160;
+
 const requested = new Set<string>();
-let queue: string[] = [];
+const queued = new Set<string>();
+const queue: string[] = [];
 let active = 0;
+
+function markRequested(url: string): void {
+  if (requested.has(url)) {
+    requested.delete(url);
+  }
+  requested.add(url);
+  if (requested.size > MAX_REQUESTED_CACHE) {
+    const oldest = requested.values().next().value;
+    if (oldest !== undefined) requested.delete(oldest);
+  }
+}
 
 function pump(): void {
   while (active < MAX_PARALLEL && queue.length > 0) {
     const url = queue.shift() as string;
+    queued.delete(url);
     active++;
     const img = new Image();
     img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+    try {
+      (img as HTMLImageElement & { fetchPriority?: 'high' | 'low' | 'auto' }).fetchPriority = 'low';
+    } catch {
+      // ältere WebViews ignorieren fetchPriority
+    }
     const done = (ok: boolean) => {
       active--;
       if (!ok) requested.delete(url);
@@ -23,18 +46,27 @@ function pump(): void {
   }
 }
 
-/** Die zuletzt angesteuerte Rubrik kommt an den Anfang der Warteschlange. */
+/** Die zuletzt angesteuerte Rubrik kommt an den Anfang der Warteschlange (dedupliziert & begrenzt). */
 function preloadCovers(urls: string[]): void {
-  const fresh = urls.filter((url) => url && !requested.has(url));
-  fresh.forEach((url) => requested.add(url));
-  queue = [...fresh, ...queue];
+  for (let i = urls.length - 1; i >= 0; i--) {
+    const url = urls[i];
+    if (!url || requested.has(url) || queued.has(url)) continue;
+    markRequested(url);
+    queued.add(url);
+    queue.unshift(url);
+  }
+  if (queue.length > MAX_QUEUE_LENGTH) {
+    const dropped = queue.splice(MAX_QUEUE_LENGTH);
+    for (let i = 0; i < dropped.length; i++) {
+      queued.delete(dropped[i]);
+    }
+  }
   pump();
 }
 
 /**
- * Lädt alle Cover einer Rubrik, sobald man beim Scrollen zu ihr kommt oder
- * darin wischt. Vor der ersten Bewegung wird nichts vorab geladen.
- * Gibt den Ref für das Rubrik-Element zurück.
+ * Lädt Cover einer Rubrik im Hintergrund, sobald sie im oder nahe am Viewport liegt
+ * oder horizontal darin gewischt wird.
  */
 export function useRubricCoverPreload(
   getUrls: () => string[],
@@ -44,37 +76,26 @@ export function useRubricCoverPreload(
 
   useEffect(() => {
     if (!enabled || !element || typeof IntersectionObserver === 'undefined') return;
-    let visible = false;
-    let moved = window.scrollY > 0;
     let finished = false;
     const start = () => {
-      if (finished || !visible || !moved) return;
+      if (finished) return;
       finished = true;
       preloadCovers(getUrls());
     };
-    const onScroll = () => {
-      moved = true;
-      start();
-    };
-    const onRowScroll = () => {
-      visible = true;
-      onScroll();
-    };
     const observer = new IntersectionObserver(
       (entries) => {
-        visible = entries[entries.length - 1].isIntersecting;
-        start();
+        if (entries.some((entry) => entry.isIntersecting)) {
+          start();
+          observer.disconnect();
+        }
       },
-      { rootMargin: '200px 0px' }
+      { rootMargin: '320px 0px' }
     );
     observer.observe(element);
-    // capture: scroll-Ereignisse steigen nicht auf
-    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    element.addEventListener('scroll', onRowScroll, { capture: true, passive: true });
+    element.addEventListener('scroll', start, { capture: true, passive: true, once: true });
     return () => {
       observer.disconnect();
-      document.removeEventListener('scroll', onScroll, { capture: true });
-      element.removeEventListener('scroll', onRowScroll, { capture: true });
+      element.removeEventListener('scroll', start, { capture: true });
     };
   }, [element, enabled, getUrls]);
 

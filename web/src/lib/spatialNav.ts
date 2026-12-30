@@ -121,11 +121,11 @@ export function shouldThrottleSpatialRepeat(
     return false;
   }
   const eventDelay = e.timeStamp > 0 && e.timeStamp <= now ? now - e.timeStamp : 0;
-  if (eventDelay > (isTv ? 140 : 380)) {
+  if (eventDelay > (isTv ? 220 : 380)) {
     throttledEventDecisions.set(e, true);
     return true;
   }
-  const effectiveMinMs = minIntervalMs ?? (isTv ? 36 : 38);
+  const effectiveMinMs = minIntervalMs ?? (isTv ? 28 : 38);
   if (lastRepeatDirection === e.key && now - lastRepeatTimestampMs < effectiveMinMs) {
     throttledEventDecisions.set(e, true);
     return true;
@@ -1435,14 +1435,14 @@ export function resetSpatialTvScrollCache(): void {
 }
 
 export function focusSpatialElement(target: HTMLElement, instant = false): void {
-  const scrollTarget =
-    target.dataset.dpCardPrimary === 'true' ? (target.closest('article') ?? target) : target;
+  const isCardPrimary = target.dataset.dpCardPrimary === 'true';
+  const scrollTarget = isCardPrimary ? (target.closest('article') ?? target) : target;
 
   const isTv = typeof document !== 'undefined' && document.documentElement.dataset.isTv === 'true';
   const scrollBehavior: ScrollBehavior = isTv || instant ? 'auto' : 'smooth';
 
-  const dialogEl = scrollTarget.closest<HTMLElement>('[role="dialog"]');
-  const inSidebar = !dialogEl && Boolean(scrollTarget.closest('aside'));
+  const dialogEl = isCardPrimary ? null : scrollTarget.closest<HTMLElement>('[role="dialog"]');
+  const inSidebar = !isCardPrimary && !dialogEl && Boolean(scrollTarget.closest('aside'));
 
   // On TV, keep text inputs highlighted without immediately popping open the on-screen keyboard
   // until the user explicitly confirms with OK (Enter / Select) or taps/clicks directly.
@@ -1527,8 +1527,10 @@ export function focusSpatialElement(target: HTMLElement, instant = false): void 
       }
     }
 
-    const inHeader = Boolean(scrollTarget.closest('header[data-app-header="true"]'));
-    const inHomeControls = Boolean(scrollTarget.closest('[data-dp-home-controls="true"]'));
+    const inHeader = isCardPrimary ? false : Boolean(scrollTarget.closest('header[data-app-header="true"]'));
+    const inHomeControls = isCardPrimary
+      ? false
+      : Boolean(scrollTarget.closest('[data-dp-home-controls="true"]'));
     const sameHomeSection = Boolean(homeSection && homeSection === lastTvCenteredSection);
     const needHScroll = Boolean(
       hScroller && nextHScrollLeft !== null && nextHScrollLeft !== curHScrollLeft
