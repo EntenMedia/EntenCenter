@@ -1537,7 +1537,11 @@ class PhoneTabletWebActivity : ComponentActivity() {
             runCatching {
                 webView.onPause()
                 webView.stopLoading()
+                webView.removeJavascriptInterface("EntenCenterAndroid")
+                webView.clearHistory()
                 webView.loadUrl("about:blank")
+                webView.removeAllViews()
+                (webView.parent as? ViewGroup)?.removeView(webView)
                 webView.destroy()
             }
         }
@@ -1934,7 +1938,7 @@ class PhoneTabletWebActivity : ComponentActivity() {
             else -> 42_000
         }
         val playBufMs = 1_500
-        val rebufMs = if (isTvDevice && !isLowRam) 3_000 else 3_000
+        val rebufMs = 3_000
         val targetBufferBytes = when {
             isLowRam -> 14 * 1024 * 1024
             isTvDevice -> (if (memClassMb >= 256) 20 else 14) * 1024 * 1024
@@ -2353,6 +2357,28 @@ class PhoneTabletWebActivity : ComponentActivity() {
 
     private fun openBundledWebAsset(relativePath: String): WebResourceResponse? {
         val normalized = relativePath.trimStart('/').replace("..", "")
+        // Keine SPA-HTML-Antwort (200 OK index.html) für API-/WebSocket-Pfade auf dem Asset-Host liefern
+        if (
+            normalized == "api" ||
+            normalized.startsWith("api/") ||
+            normalized == "ws" ||
+            normalized.startsWith("ws/")
+        ) {
+            val payload = """{"ok":false,"error":"Kein EntenCenter-Backend auf diesem Host aktiv."}"""
+                .toByteArray(Charsets.UTF_8)
+            return WebResourceResponse(
+                "application/json",
+                "UTF-8",
+                404,
+                "Not Found",
+                mapOf(
+                    "Cache-Control" to "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma" to "no-cache",
+                    "Expires" to "0"
+                ),
+                ByteArrayInputStream(payload)
+            )
+        }
         val assetPath = "www/$normalized"
         val stream = try {
             assets.open(assetPath)
@@ -3950,20 +3976,24 @@ class PhoneTabletWebActivity : ComponentActivity() {
             }
             val safeFile = fileName?.trim().orEmpty().ifBlank { "EntenCenter-release.apk" }
             val updater = com.example.data.AppUpdater(applicationContext)
-            Thread {
-                val result = kotlinx.coroutines.runBlocking {
-                    updater.downloadApk(cleanUrl, safeFile) { /* Progress optional */ }
-                }
-                mainHandler.post {
-                    result.onSuccess { file ->
-                        if (!updater.canRequestPackageInstalls()) {
-                            runCatching { startActivity(updater.buildInstallPermissionIntent()) }
-                        } else {
-                            updater.launchApkInstaller(file)
+            if (nasBridgeIoExecutor.isShutdown) return false
+            runCatching {
+                nasBridgeIoExecutor.execute {
+                    val result = kotlinx.coroutines.runBlocking {
+                        updater.downloadApk(cleanUrl, safeFile) { /* Progress optional */ }
+                    }
+                    mainHandler.post {
+                        if (isDestroyed || isFinishing) return@post
+                        result.onSuccess { file ->
+                            if (!updater.canRequestPackageInstalls()) {
+                                runCatching { startActivity(updater.buildInstallPermissionIntent()) }
+                            } else {
+                                updater.launchApkInstaller(file)
+                            }
                         }
                     }
                 }
-            }.start()
+            }.onFailure { return false }
             return true
         }
     }

@@ -266,10 +266,15 @@ class LocalMediaProxyServer(private val cacheDir: File? = null) {
         try { serverSocket?.close() } catch (_: Exception) {}
         serverSocket = null
         boundPort = 0
+        try { acceptThread?.interrupt() } catch (_: Exception) {}
+        acceptThread = null
         try { workerPool.shutdownNow() } catch (_: Exception) {}
         synchronized(streamRegistryLock) {
             streamRegistry.clear()
             streamKeyToToken.clear()
+        }
+        synchronized(tvRemoteLock) {
+            tvRemoteSessions.clear()
         }
         offlineRegistry.values.forEach { entry ->
             runCatching { entry.file.delete() }

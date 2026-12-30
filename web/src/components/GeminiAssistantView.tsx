@@ -231,6 +231,32 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
   const [visionLoading, setVisionLoading] = useState(false);
   const [visionError, setVisionError] = useState<string | null>(null);
 
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const visionAbortRef = useRef<AbortController | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+      visionAbortRef.current?.abort();
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const readJsonSafely = async (
+    res: Response
+  ): Promise<{ error?: string; model?: GeminiModelId; text?: string } | null> => {
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.toLowerCase().includes('application/json')) return null;
+    return (await res.json().catch(() => null)) as {
+      error?: string;
+      model?: GeminiModelId;
+      text?: string;
+    } | null;
+  };
+
   const sendMessage = async (textOverride?: string) => {
     if (isListening) {
       stopSpeechInput();
@@ -254,6 +280,11 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
     setChatError(null);
     setChatLoading(true);
 
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 25000);
+
     try {
       const res = await fetch('/api/gemini/chat', {
         method: 'POST',
@@ -262,10 +293,17 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
           model: selectedModel,
           messages: nextHistory.map((m) => ({ role: m.role, text: m.text })),
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setChatError(data.error || 'Fehler bei der Kommunikation mit Gemini.');
+      const data = await readJsonSafely(res);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data || typeof data.text !== 'string') {
+        setChatError(
+          data?.error ||
+            (res.status === 404 || !data
+              ? 'Der KI-Chat-Endpunkt (/api/gemini/chat) ist auf diesem Host nicht verfügbar.'
+              : 'Fehler bei der Kommunikation mit Gemini.')
+        );
         return;
       }
 
@@ -280,14 +318,27 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
         }),
       };
       setMessages((prev) => [...prev, modelMsg]);
-      window.setTimeout(
-        () => threadEndRef.current?.scrollIntoView({ behavior: 'smooth' }),
-        60
-      );
-    } catch {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+      scrollTimerRef.current = window.setTimeout(() => {
+        scrollTimerRef.current = null;
+        threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 60);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        if (chatAbortRef.current === controller) {
+          setChatError('Zeitüberschreitung beim Aufruf des Gemini-Chat-Endpunkts.');
+        }
+        return;
+      }
       setChatError('Netzwerkfehler beim Aufruf des Gemini-Chat-Endpunkts.');
     } finally {
-      setChatLoading(false);
+      window.clearTimeout(timeoutId);
+      if (chatAbortRef.current === controller) {
+        chatAbortRef.current = null;
+        setChatLoading(false);
+      }
     }
   };
 
@@ -314,6 +365,11 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
     setVisionError(null);
     setVisionResult(null);
 
+    visionAbortRef.current?.abort();
+    const controller = new AbortController();
+    visionAbortRef.current = controller;
+    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+
     try {
       const res = await fetch('/api/gemini/analyze-image', {
         method: 'POST',
@@ -323,17 +379,34 @@ export const GeminiAssistantView: React.FC<GeminiAssistantViewProps> = ({
           mimeType: imageMimeType,
           prompt: imagePrompt,
         }),
+        signal: controller.signal,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setVisionError(data.error || 'Bildanalyse fehlgeschlagen.');
+      const data = await readJsonSafely(res);
+      if (controller.signal.aborted) return;
+      if (!res.ok || !data || typeof data.text !== 'string') {
+        setVisionError(
+          data?.error ||
+            (res.status === 404 || !data
+              ? 'Der Bildanalyse-Endpunkt (/api/gemini/analyze-image) ist auf diesem Host nicht verfügbar.'
+              : 'Bildanalyse fehlgeschlagen.')
+        );
         return;
       }
       setVisionResult(data.text);
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        if (visionAbortRef.current === controller) {
+          setVisionError('Zeitüberschreitung bei der Bildanalyse.');
+        }
+        return;
+      }
       setVisionError('Netzwerkfehler bei der Bildanalyse.');
     } finally {
-      setVisionLoading(false);
+      window.clearTimeout(timeoutId);
+      if (visionAbortRef.current === controller) {
+        visionAbortRef.current = null;
+        setVisionLoading(false);
+      }
     }
   };
 

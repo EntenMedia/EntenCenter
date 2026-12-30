@@ -7484,6 +7484,7 @@ export default function App() {
       const fetchMissedBridgeRelayEvents = async () => {
         const roomKey = bridgeSyncRoomKeyRef.current;
         if (!roomKey || disposedBridge) return;
+        if (!getNasBaseUrl() && isNativeAndroidShell()) return;
         try {
           const url = resolveNasUrl(
             `/api/nas/bridge-sync/events?roomKey=${encodeURIComponent(roomKey)}&deviceId=${encodeURIComponent(myDeviceId)}&sinceTs=${encodeURIComponent(lastBridgeRelayEventTsRef.current)}`
@@ -7504,6 +7505,7 @@ export default function App() {
 
       const connectBridgeSyncWebSocket = async () => {
         if (disposedBridge) return;
+        if (!getNasBaseUrl() && isNativeAndroidShell()) return;
         const resolved = await resolveLiveBridgeTargetAndRoot(true);
         if (disposedBridge || !resolved.roomKey) return;
         const roomKey = resolved.roomKey;
@@ -8257,7 +8259,7 @@ export default function App() {
       lastNavSyncTriggerMsRef.current = now;
       if (isLocalFallbackToken(token)) {
         const roomKey = bridgeSyncRoomKeyRef.current;
-        if (roomKey) {
+        if (roomKey && (getNasBaseUrl() || !isNativeAndroidShell())) {
           void fetch(
             resolveNasUrl(
               `/api/nas/bridge-sync/events?roomKey=${encodeURIComponent(roomKey)}&deviceId=${encodeURIComponent(myDeviceId)}&sinceTs=${encodeURIComponent(lastBridgeRelayEventTsRef.current)}`

@@ -905,6 +905,9 @@ async function fetchSingleWithNativeFallback(
   try {
     return await fetch(url, init);
   } catch (err) {
+    if (init?.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw err;
+    }
     if (isNativeAndroidShell() && /^https?:\/\//i.test(url)) {
       const nativeRes = await nativeAndroidFetch(url, init, timeoutMs);
       if (nativeRes) return nativeRes;
@@ -948,6 +951,9 @@ export function installNasApiInterceptor(): void {
       try {
         return await originalFetch(target, init);
       } catch (err) {
+        if (init?.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw err;
+        }
         if (isNativeAndroidShell() && typeof target === 'string' && /^https?:\/\//i.test(target)) {
           const nativeRes = await nativeAndroidFetch(target, init);
           if (nativeRes) return nativeRes;
@@ -974,7 +980,7 @@ export function installNasApiInterceptor(): void {
       if (input instanceof Request) {
         const rewritten = resolveNasUrl(input.url);
         if (rewritten !== input.url) {
-          return originalFetch(new Request(rewritten, input), init);
+          return runFetchWithNativeFallback(new Request(rewritten, input), init);
         }
       }
       return runFetchWithNativeFallback(input, init);
@@ -9092,6 +9098,9 @@ export async function publishBridgeSyncEventHttp(
   const base = options?.serverBaseUrl
     ? normalizeNasBaseUrl(options.serverBaseUrl)
     : getNasBaseUrl();
+  if (!base && isNativeAndroidShell()) {
+    return false;
+  }
   const endpoint = base ? `${base}/api/nas/bridge-sync/notify` : '/api/nas/bridge-sync/notify';
   try {
     const res = await nasFetch(
