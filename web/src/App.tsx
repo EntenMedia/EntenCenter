@@ -3257,6 +3257,29 @@ export default function App() {
   const tvSectionFocusRafRef = useRef<number | null>(null);
   const [profileMounted, setProfileMounted] = useState<boolean>(() => section === 'profile');
 
+  // Handy/Tablet: alle Menüseiten kurz nach dem Start im Leerlauf vorladen, damit sie sofort öffnen.
+  useEffect(() => {
+    if (document.documentElement.dataset.isTv === 'true') return;
+    const loaders = [
+      loadSeriesCalendarView,
+      loadFilmStartsView,
+      loadStatisticsView,
+      loadGeminiAssistantView,
+      loadProfileView,
+      loadAdminView,
+      loadNotificationsView,
+      loadSystemUpdateView,
+      loadDownloadsView,
+    ];
+    let timer = window.setTimeout(function next() {
+      const load = loaders.shift();
+      if (!load) return;
+      void load().catch(() => undefined);
+      timer = window.setTimeout(next, 150);
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const navigateToSection = useCallback(
     (targetSection: SectionId, closeMobile = false) => {
       const prevSection = sectionRef.current;

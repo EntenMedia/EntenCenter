@@ -1,4 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRubricCoverPreload } from '../lib/coverPreload';
 import {
   Play,
   Search,
@@ -1610,6 +1611,15 @@ const HomeMediaRowSection = React.memo<HomeMediaRowSectionProps>(
       );
     };
 
+    const getRowCoverUrls = useCallback(
+      () =>
+        row.rowItems.map((item) =>
+          resolveOptimalCoverUrl(resolveEffectiveMediaCoverUrl(item), isDesign4 ? 'card' : 'thumb')
+        ),
+      [row.rowItems, isDesign4]
+    );
+    const rubricRef = useRubricCoverPreload(getRowCoverUrls, !isTv && row.key !== 'image');
+
     const Icon = row.icon;
     const renderCards = (
       mode: 'default' | 'continue',
@@ -1661,6 +1671,7 @@ const HomeMediaRowSection = React.memo<HomeMediaRowSectionProps>(
       return (
         <section
           data-dp-home-section="true"
+          ref={rubricRef}
           className={isTv ? 'space-y-3' : 'space-y-2.5'}
         >
           <div className="flex items-center justify-between gap-3">
@@ -1742,6 +1753,7 @@ const HomeMediaRowSection = React.memo<HomeMediaRowSectionProps>(
       return wrapStage(
         <section
           data-dp-home-section="true"
+          ref={rubricRef}
           className={
             isD3TvRow
               ? `${d3RowStageMinH} flex flex-col justify-center ${
@@ -1924,6 +1936,7 @@ const HomeMediaRowSection = React.memo<HomeMediaRowSectionProps>(
     return wrapStage(
       <section
         data-dp-home-section="true"
+        ref={rubricRef}
         className={`flex flex-row items-stretch w-full ${
           isTv ? 'py-2' : ''
         } border-b border-slate-800/60 last:border-b-0 ${
@@ -3055,11 +3068,12 @@ const HomeSectionsFeed = React.memo<HomeSectionsFeedProps>(
     d3BottomQuickActionsNode,
   }) => {
     const [mountedHomeSectionCount, setMountedHomeSectionCount] = useState<number>(() =>
-      initialExpanded
+      // Handy/Tablet: alle Rubriken sofort aufbauen, damit das Scrollen nirgends stoppt.
+      initialExpanded || !isTv
         ? Number.MAX_SAFE_INTEGER
-        : Math.max(initialAboveFoldSectionCount, isTv ? 5 : 4)
+        : Math.max(initialAboveFoldSectionCount, 5)
     );
-    const [wave2Ready, setWave2Ready] = useState<boolean>(false);
+    const [wave2Ready, setWave2Ready] = useState<boolean>(() => !isTv);
     const homeTailSentinelRef = useRef<HTMLDivElement | null>(null);
     const effectiveMountedSectionCount = Math.max(
       initialAboveFoldSectionCount,
