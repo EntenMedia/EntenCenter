@@ -121,6 +121,18 @@
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
+
+  button,
+  a,
+  [role='button'],
+  summary,
+  label,
+  select,
+  input,
+  textarea {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
 }
 
 html[data-theme]:not([data-is-tv='true']):not([data-reduce-motion='true']) body {
@@ -733,6 +745,18 @@ html[data-native-shell='android'] .backdrop-blur-md,
 html[data-native-shell='android'] .backdrop-blur-lg,
 html[data-native-shell='android'] .backdrop-blur-xl,
 html[data-native-shell='android'] .backdrop-blur-2xl,
+html[data-device-form='phone'] .backdrop-blur,
+html[data-device-form='phone'] .backdrop-blur-sm,
+html[data-device-form='phone'] .backdrop-blur-md,
+html[data-device-form='phone'] .backdrop-blur-lg,
+html[data-device-form='phone'] .backdrop-blur-xl,
+html[data-device-form='phone'] .backdrop-blur-2xl,
+html[data-device-form='tablet'] .backdrop-blur,
+html[data-device-form='tablet'] .backdrop-blur-sm,
+html[data-device-form='tablet'] .backdrop-blur-md,
+html[data-device-form='tablet'] .backdrop-blur-lg,
+html[data-device-form='tablet'] .backdrop-blur-xl,
+html[data-device-form='tablet'] .backdrop-blur-2xl,
 html[data-reduce-motion='true'] .backdrop-blur,
 html[data-reduce-motion='true'] .backdrop-blur-md,
 html[data-reduce-motion='true'] .backdrop-blur-sm,
@@ -741,6 +765,33 @@ html[data-reduce-motion='true'] .backdrop-blur-xl,
 html[data-reduce-motion='true'] .backdrop-blur-2xl {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+@media (pointer: coarse) {
+  html[data-theme='light'] header.bg-\[\#0B0E14\]\/95,
+  header[data-app-header='true'],
+  .mc-d4-bottom-nav {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+aside[data-app-sidebar='mobile'] {
+  overscroll-behavior-y: contain;
+}
+
+[data-dp-accordion-section='true'] {
+  contain: layout style;
+}
+
+[data-dp-accordion-section='true']:not([data-dp-open='true']) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
+
+html[data-device-form='phone'] .mc-card-perf,
+html[data-device-form='tablet'] .mc-card-perf {
+  contain: layout style paint;
 }
 
 html[data-reduce-motion='true'] .transition-colors,

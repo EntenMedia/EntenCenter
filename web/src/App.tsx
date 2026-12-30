@@ -3326,15 +3326,13 @@ export default function App() {
         setMobileMenuOpen(false);
       }
       preloadSectionChunk(targetSection);
-      startTransition(() => {
-        if (targetSection === 'profile') {
-          setProfileMounted(true);
-        }
-        setSection(targetSection);
-        if (targetSection === 'library') {
-          setHomeResetSignal((n) => n + 1);
-        }
-      });
+      if (targetSection === 'profile') {
+        setProfileMounted(true);
+      }
+      setSection(targetSection);
+      if (targetSection === 'library') {
+        setHomeResetSignal((n) => n + 1);
+      }
       scrollViewportToTop();
       if (
         typeof document !== 'undefined' &&
@@ -14384,30 +14382,41 @@ export default function App() {
     }
   }, [section]);
 
-  // Idle preload of menu view bundles after login settles so switching to any menu never stalls.
+  // Idle preload of remaining bundles & pre-mount collapsed ProfileView on mobile/tablet after login settles.
   useEffect(() => {
     if (!token || !user?.username) return;
     let cancelled = false;
     const isTv = document.documentElement.dataset.isTv === 'true';
     const isAdminUser = user.role === 'admin';
-    const queue: Array<() => Promise<unknown>> = [
-      loadProfileView,
-      loadMediaPlayerModal,
-      loadSeriesCalendarView,
-      loadFilmStartsView,
-      loadStatisticsView,
-      loadNotificationsView,
-      loadDownloadsView,
-      loadGeminiAssistantView,
-      loadSystemUpdateView,
-      ...(isAdminUser ? [loadAdminView] : []),
-    ];
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | null = null;
+    // On mobile/tablet the 9 section chunks are already preloaded in parallel batches above;
+    // only preload the player modal here and warm-mount the collapsed ProfileView during idle
+    // so tapping the top-right gear icon opens instantly.
+    const queue: Array<() => Promise<unknown>> = isTv
+      ? [
+          loadProfileView,
+          loadMediaPlayerModal,
+          loadSeriesCalendarView,
+          loadFilmStartsView,
+          loadStatisticsView,
+          loadNotificationsView,
+          loadDownloadsView,
+          loadGeminiAssistantView,
+          loadSystemUpdateView,
+          ...(isAdminUser ? [loadAdminView] : []),
+        ]
+      : [loadMediaPlayerModal];
     let idx = 0;
     let timerId: number | null = null;
+    let profileMountTimerId: number | null = null;
     const pump = () => {
       if (cancelled || idx >= queue.length) return;
-      if (document.visibilityState === 'hidden' || isTvRemoteBusy(isTv ? 3500 : 1800)) {
-        timerId = window.setTimeout(pump, isTv ? 1800 : 900);
+      if (document.visibilityState === 'hidden' || isTvRemoteBusy(isTv ? 3500 : 1200)) {
+        timerId = window.setTimeout(pump, isTv ? 1800 : 600);
         return;
       }
       const loadFn = queue[idx++];
@@ -14416,10 +14425,37 @@ export default function App() {
         timerId = window.setTimeout(pump, isTv ? 650 : 250);
       }
     };
-    timerId = window.setTimeout(pump, isTv ? 1800 : 700);
+    timerId = window.setTimeout(pump, isTv ? 1800 : 450);
+
+    if (!isTv) {
+      const warmMountProfile = () => {
+        if (cancelled || document.visibilityState === 'hidden') return;
+        void loadProfileView()
+          .then(() => {
+            if (cancelled) return;
+            const commit = () => {
+              if (!cancelled) {
+                startTransition(() => setProfileMounted(true));
+              }
+            };
+            if (typeof win.requestIdleCallback === 'function') {
+              idleId = win.requestIdleCallback(commit, { timeout: 1200 });
+            } else {
+              commit();
+            }
+          })
+          .catch(() => null);
+      };
+      profileMountTimerId = window.setTimeout(warmMountProfile, 650);
+    }
+
     return () => {
       cancelled = true;
       if (timerId !== null) window.clearTimeout(timerId);
+      if (profileMountTimerId !== null) window.clearTimeout(profileMountTimerId);
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId);
+      }
     };
   }, [token, user?.role, user?.username]);
 
@@ -15894,7 +15930,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className={`${displayInfo.isTv ? 'hidden' : 'lg:hidden'} p-2 rounded-lg bg-[#121722] border border-slate-800 text-slate-200`}
+              className={`${displayInfo.isTv ? 'hidden' : 'lg:hidden'} min-w-[44px] min-h-[44px] p-2.5 rounded-lg bg-[#121722] active:bg-slate-700/80 active:scale-95 border border-slate-800 text-slate-200 flex items-center justify-center transition-colors`}
               aria-label="Navigation öffnen"
             >
               <Menu className="w-5 h-5" />
@@ -15961,7 +15997,7 @@ export default function App() {
                               ? 'Offline'
                               : 'Verbinde...'
                   }`}
-                  className={`px-2.5 py-2 rounded-lg bg-[#121722] hover:bg-slate-800 border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[44px] sm:min-h-0 px-2.5 py-2 rounded-lg bg-[#121722] hover:bg-slate-800 active:bg-slate-700/80 active:scale-[0.98] border text-xs font-medium flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
                     nasConnStatus === 'connected' || bridgeHealthStatus === 'online'
                       ? 'border-emerald-500/35 text-slate-200'
                       : nasWakeBusy || bridgeHealthStatus === 'waking' || bridgeHealthStatus === 'sleeping'
@@ -16030,7 +16066,7 @@ export default function App() {
             {batterySaverStatus.isActive && (
               <button
                 type="button"
-                onClick={() => setSection('profile')}
+                onClick={() => navigateToSection('profile')}
                 title={`Energiesparmodus aktiv${
                   batterySaverStatus.telemetry.levelPercent !== null
                     ? ` (${batterySaverStatus.telemetry.levelPercent}%)`
@@ -16038,7 +16074,7 @@ export default function App() {
                 } · UI-Polling reduziert${
                   batterySaverStatus.pauseBackgroundSync ? ' & Hintergrund-Sync pausiert' : ''
                 }`}
-                className="px-2.5 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-400/45 text-xs font-medium text-amber-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                className="min-h-[44px] sm:min-h-0 px-2.5 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/25 active:scale-95 border border-amber-400/45 text-xs font-medium text-amber-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
               >
                 <BatteryLow className="w-4 h-4 text-amber-400 shrink-0" />
                 <span className="hidden xl:inline">Sparmodus</span>
@@ -16073,8 +16109,8 @@ export default function App() {
               type="button"
               onClick={() => setNotificationsOpen((o) => !o)}
               className={`relative px-3.5 ${
-                displayInfo.isTv ? 'min-h-[44px] py-2 text-sm' : 'py-2 text-xs'
-              } rounded-lg bg-[#121722] hover:bg-slate-800 border border-slate-800 font-medium text-slate-200 flex items-center gap-2 transition-colors whitespace-nowrap shrink-0`}
+                displayInfo.isTv ? 'min-h-[44px] py-2 text-sm' : 'min-h-[44px] sm:min-h-0 py-2 text-xs'
+              } rounded-lg bg-[#121722] hover:bg-slate-800 active:bg-slate-700/80 active:scale-95 border border-slate-800 font-medium text-slate-200 flex items-center gap-2 transition-colors whitespace-nowrap shrink-0`}
             >
               <Bell className="w-4 h-4 text-amber-400" />
               <span className="hidden sm:inline">Benachrichtigungen</span>
@@ -16092,13 +16128,12 @@ export default function App() {
                 type="button"
                 onPointerEnter={() => preloadSectionChunk('profile')}
                 onPointerDown={() => preloadSectionChunk('profile')}
-                onTouchStart={() => preloadSectionChunk('profile')}
                 onClick={() => navigateToSection('profile')}
                 aria-label="Profil & Design-Einstellungen öffnen"
                 title="Profil & Design-Einstellungen"
-                className="p-2 rounded-lg bg-[#121722] hover:bg-slate-800 border border-slate-800 text-amber-400 hover:text-amber-300 transition-colors shrink-0"
+                className="min-w-[44px] min-h-[44px] sm:min-w-[40px] sm:min-h-[40px] p-2 rounded-lg bg-[#121722] hover:bg-slate-800 active:bg-slate-700/80 active:scale-95 border border-slate-800 text-amber-400 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0"
               >
-                <Settings className="w-4 h-4" />
+                <Settings className="w-[18px] h-[18px]" />
               </button>
             )}
           </div>

@@ -2606,14 +2606,25 @@ const ProfileViewComponent: React.FC<ProfileViewProps> = ({
     },
   };
 
-  const autoThemeConfig: AutoThemeConfig = normalizeAutoThemeConfig(
-    preferences.autoTheme ?? DEFAULT_AUTO_THEME_CONFIG,
-    preferences.theme
+  const autoThemeConfig: AutoThemeConfig = useMemo(
+    () =>
+      normalizeAutoThemeConfig(
+        preferences.autoTheme ?? DEFAULT_AUTO_THEME_CONFIG,
+        preferences.theme
+      ),
+    [preferences.autoTheme, preferences.theme]
   );
-  const autoThemeEval = evaluateAutoTheme(autoThemeConfig, new Date(), preferences.theme);
+  const autoThemeEval = useMemo(
+    () => evaluateAutoTheme(autoThemeConfig, new Date(), preferences.theme),
+    [autoThemeConfig, preferences.theme]
+  );
 
-  const batterySaverConfig: BatterySaverConfig = normalizeBatterySaverConfig(
-    preferences.batterySaver ?? DEFAULT_BATTERY_SAVER_CONFIG
+  const batterySaverConfig: BatterySaverConfig = useMemo(
+    () =>
+      normalizeBatterySaverConfig(
+        preferences.batterySaver ?? DEFAULT_BATTERY_SAVER_CONFIG
+      ),
+    [preferences.batterySaver]
   );
 
   const handleUpdateBatterySaver = (
