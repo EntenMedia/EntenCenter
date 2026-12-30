@@ -122,6 +122,7 @@ import {
   findNextSpatialElement,
   focusSpatialElement,
   getCachedAppHeader,
+  getCachedAppMain,
   getCachedDesktopSidebar,
   getSpatialFocusables,
   isTvRemoteBusy,
@@ -4885,6 +4886,18 @@ const MediaLibraryViewComponent: React.FC<MediaLibraryViewProps> = ({
               return true;
             }
           } else if (direction === 'up') {
+            const mainEl = getCachedAppMain();
+            const fallbackBar =
+              mainEl?.querySelector<HTMLElement>('[data-dp-fallback-bar="true"]') ?? null;
+            if (fallbackBar && !fallbackBar.hidden && fallbackBar.getClientRects().length > 0) {
+              const barTarget = findCrossRegionSpatialTarget(currentInsideScope, fallbackBar, false);
+              if (barTarget) {
+                e.preventDefault();
+                focusSpatialElement(barTarget, isTvMode || e.repeat);
+                emitEntenDpadActivity('up', true, e.repeat);
+                return true;
+              }
+            }
             const header = getCachedAppHeader();
             const headerTarget = findCrossRegionSpatialTarget(currentInsideScope, header, false);
             if (headerTarget) {

@@ -4026,6 +4026,12 @@ export default function App() {
       const desktopSidebar = getCachedDesktopSidebar();
       const headerEl = getCachedAppHeader();
       const mainEl = getCachedAppMain();
+      const rawFallbackBar =
+        mainEl?.querySelector<HTMLElement>('[data-dp-fallback-bar="true"]') ?? null;
+      const fallbackBarEl =
+        rawFallbackBar && !rawFallbackBar.hidden && rawFallbackBar.getClientRects().length > 0
+          ? rawFallbackBar
+          : null;
       let cachedMainScope: HTMLElement | null | undefined;
       const getActiveMainScope = (): HTMLElement | null => {
         if (cachedMainScope === undefined) {
@@ -4036,6 +4042,7 @@ export default function App() {
 
       const inSidebar = Boolean(activeEl && desktopSidebar?.contains(activeEl));
       const inHeader = Boolean(activeEl && headerEl?.contains(activeEl));
+      const inFallbackBar = Boolean(activeEl && fallbackBarEl?.contains(activeEl));
 
       // 4. Sidebar navigation (works on all sections including EntenTheke)
       if (inSidebar && desktopSidebar) {
@@ -4076,7 +4083,14 @@ export default function App() {
       // 5. Header navigation (works on all sections including EntenTheke)
       if (inHeader && headerEl) {
         if (direction === 'down') {
-          const target = findCrossRegionSpatialTarget(activeEl, getActiveMainScope(), false);
+          const fallbackTarget = fallbackBarEl
+            ? findCrossRegionSpatialTarget(activeEl, fallbackBarEl, false) ??
+              (fallbackExpandBtnRef.current && fallbackBarEl.contains(fallbackExpandBtnRef.current)
+                ? fallbackExpandBtnRef.current
+                : null)
+            : null;
+          const target =
+            fallbackTarget ?? findCrossRegionSpatialTarget(activeEl, getActiveMainScope(), false);
           if (target) {
             e.preventDefault();
             focusSpatialElement(target, isTvMode || e.repeat);
@@ -4125,6 +4139,105 @@ export default function App() {
         return;
       }
 
+      // 5b. Fallback setup bar navigation (collapsed "Aufklappen" bar and expanded setup panel)
+      if (inFallbackBar && fallbackBarEl) {
+        if (direction === 'up') {
+          const nextInBar = findNextSpatialElement(activeEl, 'up', fallbackBarEl);
+          if (nextInBar) {
+            e.preventDefault();
+            focusSpatialElement(nextInBar, isTvMode || e.repeat);
+            return;
+          }
+          const headerTarget = findCrossRegionSpatialTarget(activeEl, headerEl, false);
+          if (headerTarget) {
+            e.preventDefault();
+            focusSpatialElement(headerTarget, isTvMode || e.repeat);
+          } else if (isTvMode) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (direction === 'down') {
+          const nextInBar = findNextSpatialElement(activeEl, 'down', fallbackBarEl);
+          if (nextInBar) {
+            e.preventDefault();
+            focusSpatialElement(nextInBar, isTvMode || e.repeat);
+            return;
+          }
+          let downTarget: HTMLElement | null = null;
+          if (
+            shell.section === 'library' &&
+            entenRoot &&
+            !entenRoot.hidden &&
+            entenRoot.dataset.dpInactiveView !== 'true' &&
+            entenRoot.getClientRects().length > 0
+          ) {
+            downTarget = findCrossRegionSpatialTarget(activeEl, entenRoot, false);
+          } else if (mainEl) {
+            const children = mainEl.children;
+            for (let i = 0; i < children.length; i++) {
+              const ch = children[i];
+              if (!(ch instanceof HTMLElement)) continue;
+              if (ch === fallbackBarEl || ch.contains(fallbackBarEl)) continue;
+              if (
+                ch.hidden ||
+                ch.classList.contains('hidden') ||
+                ch.dataset.dpInactiveView === 'true' ||
+                ch.getAttribute('aria-hidden') === 'true' ||
+                ch.getClientRects().length === 0
+              ) {
+                continue;
+              }
+              const pos = fallbackBarEl.compareDocumentPosition(ch);
+              if ((pos & Node.DOCUMENT_POSITION_FOLLOWING) === 0) continue;
+              const candidate = findCrossRegionSpatialTarget(activeEl, ch, false);
+              if (candidate) {
+                downTarget = candidate;
+                break;
+              }
+            }
+          }
+          if (downTarget) {
+            e.preventDefault();
+            focusSpatialElement(downTarget, isTvMode || e.repeat);
+          } else if (isTvMode) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (direction === 'left') {
+          const nextInBar = findNextSpatialElement(activeEl, 'left', fallbackBarEl);
+          if (nextInBar) {
+            e.preventDefault();
+            focusSpatialElement(nextInBar, isTvMode || e.repeat);
+            return;
+          }
+          const sidebarTarget = findCrossRegionSpatialTarget(activeEl, desktopSidebar, true);
+          if (sidebarTarget) {
+            e.preventDefault();
+            focusSpatialElement(sidebarTarget, isTvMode || e.repeat);
+          } else if (isTvMode) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (direction === 'right') {
+          const nextInBar = findNextSpatialElement(activeEl, 'right', fallbackBarEl);
+          if (nextInBar) {
+            e.preventDefault();
+            focusSpatialElement(nextInBar, isTvMode || e.repeat);
+          } else if (isTvMode) {
+            e.preventDefault();
+          }
+          return;
+        }
+        if (e.key === 'Select' && activeEl) {
+          e.preventDefault();
+          activeEl.click();
+        }
+        return;
+      }
+
       // If EntenTheke is active and focus was on body/neutral, let MediaLibraryView handle it
       if (
         shell.section === 'library' &&
@@ -4155,6 +4268,14 @@ export default function App() {
               return;
             }
           } else if (direction === 'up') {
+            if (fallbackBarEl && curInMain && !fallbackBarEl.contains(curInMain)) {
+              const barTarget = findCrossRegionSpatialTarget(curInMain, fallbackBarEl, false);
+              if (barTarget) {
+                e.preventDefault();
+                focusSpatialElement(barTarget, isTvMode || e.repeat);
+                return;
+              }
+            }
             const headerTarget = findCrossRegionSpatialTarget(curInMain, headerEl, false);
             if (headerTarget) {
               e.preventDefault();
@@ -16248,6 +16369,7 @@ export default function App() {
 
           {showSetupBanner && !fallbackCardExpanded && (
             <section
+              data-dp-fallback-bar="true"
               aria-label={
                 isNasStorageSynced
                   ? 'NAS-Einrichtung bereit zum Abschluss'
@@ -16284,7 +16406,7 @@ export default function App() {
                   </span>
                 )}
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                 {isNasStorageSynced && (
                   <>
                     <button
@@ -16342,6 +16464,7 @@ export default function App() {
           {showSetupBanner && fallbackCardExpanded && (
             <section
               id="fallback-setup-panel"
+              data-dp-fallback-bar="true"
               aria-label="NAS-Einrichtung und Verbindungstest"
               className={`rounded-2xl bg-[#121722] border p-4 sm:p-5 space-y-3 ${
                 nasConnStatus === 'connected' || bridgeHealthStatus === 'online'
@@ -16350,7 +16473,7 @@ export default function App() {
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="space-y-1 min-w-0">
+                <div className="space-y-1 min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     {nasConnStatus === 'connected' || bridgeHealthStatus === 'online' ? (
                       <HardDrive className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -16378,14 +16501,14 @@ export default function App() {
                       : 'Wenn dein NAS im Ruhemodus ist oder noch Angaben fehlen, kannst du diese hier ergänzen und danach die Einrichtung sauber abschließen.'}
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 min-w-0 w-full">
                   <button
                     type="button"
                     disabled={setupFinishBusy}
                     onClick={() => void handleCompleteSetupAndExit(false)}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    className="min-h-[36px] max-w-full px-3.5 py-1.5 rounded-lg bg-emerald-400 hover:bg-emerald-300 disabled:opacity-60 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {setupFinishBusy
                         ? 'Prüfe & schließe ab…'
@@ -16406,7 +16529,7 @@ export default function App() {
                         window.requestAnimationFrame(() => fallbackExpandBtnRef.current?.focus());
                       }
                     }}
-                    className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-amber-400/50 text-[11px] font-semibold text-amber-200 flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    className="min-h-[36px] max-w-full px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-amber-400/50 text-[11px] font-semibold text-amber-200 flex items-center gap-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
                   >
                     <span>{isSetupCompleted ? 'Schließen' : 'Einklappen'}</span>
                     <ChevronDown className="w-3.5 h-3.5 rotate-180 shrink-0" />
@@ -16415,17 +16538,17 @@ export default function App() {
                     type="button"
                     disabled={nasWakeBusy}
                     onClick={() => void handleWakeNasDevice(false)}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 border border-emerald-500/45 text-emerald-200 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                    className="min-h-[36px] max-w-full px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-60 border border-emerald-500/45 text-emerald-200 text-[11px] font-semibold flex items-center gap-1.5 text-left transition-colors"
                   >
-                    <Power className={`w-3.5 h-3.5 ${nasWakeBusy ? 'animate-spin' : ''}`} />
+                    <Power className={`w-3.5 h-3.5 shrink-0 ${nasWakeBusy ? 'animate-spin' : ''}`} />
                     <span>{nasWakeBusy ? 'Wecke NAS…' : 'NAS aufwecken'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => openAppProvisionDialog()}
-                    className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                    className="min-h-[36px] max-w-full px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11px] font-semibold flex items-center gap-1.5 text-left transition-colors"
                   >
-                    <FolderTree className="w-3.5 h-3.5" />
+                    <FolderTree className="w-3.5 h-3.5 shrink-0" />
                     <span>NAS-Dateistruktur &amp; Backend anlegen</span>
                   </button>
                   <button
@@ -16440,7 +16563,7 @@ export default function App() {
                         handleManualLogout();
                       });
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 shrink-0"
+                    className="min-h-[36px] max-w-full px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-300 text-left"
                   >
                     {isNasStorageSynced || isBridgeActive
                       ? 'Abmelden'
@@ -16479,9 +16602,9 @@ export default function App() {
                   type="button"
                   disabled={fallbackSyncBusy}
                   onClick={() => void handleSyncFallbackBufferToNas(false)}
-                  className="px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-xs font-semibold flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors"
+                  className="max-w-full px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-xs font-semibold flex items-center justify-center gap-2 text-center sm:whitespace-nowrap transition-colors"
                 >
-                  <RefreshCw className={`w-3.5 h-3.5 ${fallbackSyncBusy ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${fallbackSyncBusy ? 'animate-spin' : ''}`} />
                   <span>
                     {fallbackSyncBusy
                       ? 'Teste & übertrage…'
