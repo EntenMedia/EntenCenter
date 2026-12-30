@@ -21,6 +21,7 @@ data class NasLoginResult(
 /**
  * Echter HTTP-Client für die bestehenden EntenCenter2-Schnittstellen (/api/nas/...).
  * Endpunkte und Payload-Felder entsprechen exakt `server.ts`.
+ * Antwortet kein Server, greift die Direktanmeldung [DirectNasBridge].
  */
 class NasApiClient {
 
@@ -30,7 +31,8 @@ class NasApiClient {
         .build()
 
     private fun Request.Builder.withAuth(authToken: String): Request.Builder {
-        if (authToken.isNotBlank()) {
+        // Direkt-Token enthält Zugangsdaten und darf nie als Header gesendet werden
+        if (authToken.isNotBlank() && !DirectNasBridge.isDirectToken(authToken)) {
             header("Authorization", "Bearer $authToken")
         }
         return this
@@ -39,19 +41,18 @@ class NasApiClient {
     suspend fun pingHealth(baseUrl: String): Result<Int> = withContext(Dispatchers.IO) {
         val clean = normalizeBaseUrl(baseUrl)
         if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Keine NAS-URL gesetzt."))
-        try {
-            val start = System.nanoTime()
+        val start = System.nanoTime()
+        fun elapsed() = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
+        val serverResult: Result<Int> = try {
             val req = Request.Builder().url("$clean/api/nas/health").get().build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException("HTTP ${resp.code}"))
-                }
-                val ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
-                Result.success(ms)
+                if (resp.isSuccessful) Result.success(elapsed())
+                else Result.failure(IllegalStateException("HTTP ${resp.code}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
         }
+        if (serverResult.isFailure && DirectNasBridge.isReachable(clean)) Result.success(elapsed()) else serverResult
     }
 
     suspend fun loginNas(
@@ -74,6 +75,9 @@ class NasApiClient {
                 .build()
             client.newCall(req).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
+                if (resp.code == 400 || resp.code == 404) {
+                    return@withContext DirectNasBridge.login(clean, username, password)
+                }
                 if (!resp.isSuccessful) {
                     val serverError = runCatching { JSONObject(body).optString("error", "") }.getOrDefault("")
                     return@withContext Result.failure(
@@ -99,13 +103,16 @@ class NasApiClient {
                 )
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            DirectNasBridge.login(clean, username, password)
         }
     }
 
     suspend fun fetchCatalog(baseUrl: String, authToken: String = ""): Result<List<EntenMediaItem>> = withContext(Dispatchers.IO) {
         val clean = normalizeBaseUrl(baseUrl)
         if (clean.isBlank()) return@withContext Result.failure(IllegalArgumentException("Keine NAS-URL gesetzt."))
+        if (DirectNasBridge.isDirectToken(authToken)) {
+            return@withContext DirectNasBridge.catalog(clean, authToken)
+        }
         try {
             val req = Request.Builder()
                 .url("$clean/api/nas/catalog")
