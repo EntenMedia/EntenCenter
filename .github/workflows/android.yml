@@ -103,7 +103,35 @@ jobs:
           fi
 
       - name: Unit-Tests (JVM / Robolectric) ausführen
+        id: unit_tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Fehlgeschlagene Unit-Tests als Annotation ausgeben
+        if: failure() && steps.unit_tests.outcome == 'failure'
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          found = 0
+          for path in files:
+              root = ET.parse(path).getroot()
+              for tc in root.findall("testcase"):
+                  for tag in ("failure", "error"):
+                      el = tc.find(tag)
+                      if el is not None:
+                          found += 1
+                          title = f"{tc.get('classname', '')}.{tc.get('name', '')}".strip(".")
+                          title = title.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A").replace(":", "%3A").replace(",", "%2C")
+                          raw = (el.get("message") or "").strip()
+                          if not raw and el.text:
+                              raw = el.text.strip().splitlines()[0]
+                          msg = (raw or tag).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")[:500]
+                          print(f"::error title={title}::{msg}")
+          if not files:
+              print("::error title=testDebugUnitTest::Keine TEST-*.xml Reports erzeugt (Abbruch vor Testausfuehrung).")
+          elif found == 0:
+              print("::error title=testDebugUnitTest::Gradle-Testtask fehlgeschlagen, aber alle erzeugten XML-Reports zeigen 0 Testfehler.")
+          PY
 
       - name: Test-Ergebnisse als Artefakt hochladen
         if: always()
