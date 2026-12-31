@@ -49,6 +49,8 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
+      // Nur echte Geräte (Handy, Tablet, TV). x86-Bibliotheken braucht nur der Emulator.
+      ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
       isMinifyEnabled = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
