@@ -1634,3 +1634,21 @@ html[data-design-variant='design5'][data-is-tv='true'] .text-\[12px\] {
 }
 
 
+
+/* TV: große Schatten und Unschärfe-Leuchtflächen kosten auf schwachen TV-Chips Bildzeit.
+   Nur der Schatten wird geleert, Fokus- und Auswahlrahmen (ring) bleiben. */
+html[data-is-tv='true'] .shadow-lg,
+html[data-is-tv='true'] .shadow-xl,
+html[data-is-tv='true'] .shadow-2xl {
+  --tw-shadow: 0 0 #0000 !important;
+}
+
+html[data-is-tv='true'] .blur-2xl,
+html[data-is-tv='true'] .blur-3xl {
+  display: none !important;
+}
+
+html[data-is-tv='true'] .drop-shadow,
+html[data-is-tv='true'] .drop-shadow-sm {
+  filter: none !important;
+}
