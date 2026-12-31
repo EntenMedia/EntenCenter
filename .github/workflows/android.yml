@@ -5,9 +5,23 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      stelle:
+        description: "Welche Stelle der Versionsnummer erhöhen?"
+        type: choice
+        default: "dritte"
+        options:
+          - dritte
+          - zweite
+          - erste
 
 permissions:
   contents: write
+
+# Nacheinander bauen, damit nie zwei Läufe dieselbe Versionsnummer bekommen
+concurrency:
+  group: android-release
+  cancel-in-progress: false
 
 jobs:
   build-and-test:
@@ -56,12 +70,35 @@ jobs:
         run: chmod +x gradlew
 
       - name: Versionsnummer berechnen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STELLE: ${{ inputs.stelle }}
         run: |
           set -euo pipefail
           VERSION_CODE=$(( ( $(date +%s) - 1700000000 ) / 60 ))
           if [ "$VERSION_CODE" -lt 100 ]; then VERSION_CODE=100; fi
           echo "ANDROID_VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
-          echo "ANDROID_VERSION_NAME=2.0.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+          # Nächste Nummer aus dem letzten Release mit neuem Schema (Kennung in den Notizen).
+          # Die alten 2.0.x-Releases tragen die Kennung nicht und zählen deshalb nicht.
+          LAST=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq '[.[] | select((.body // "") | contains("Nummernschema 2"))] | sort_by(.published_at) | last | .tag_name // ""')
+          if [ -z "$LAST" ]; then
+            NEXT="1.1.0"
+          else
+            IFS=. read -r V1 V2 V3 <<< "${LAST#v}"
+            case "${STELLE:-dritte}" in
+              erste)  NEXT="$((V1 + 1)).0.0" ;;
+              zweite) NEXT="${V1}.$((V2 + 1)).0" ;;
+              *)      NEXT="${V1}.${V2}.$((V3 + 1))" ;;
+            esac
+          fi
+          # Schon vergebene Nummern überspringen
+          while [ -n "$(git ls-remote --tags origin "refs/tags/v${NEXT}")" ]; do
+            NEXT="${NEXT%.*}.$((${NEXT##*.} + 1))"
+          done
+          echo "Version: ${NEXT}"
+          echo "ANDROID_VERSION_NAME=${NEXT}" >> "$GITHUB_ENV"
 
       - name: Debug-Signaturschlüssel bereitstellen (ohne Key im Repo)
         env:
@@ -209,9 +246,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          RELEASE_TAG="v2.0.${GITHUB_RUN_NUMBER}"
+          RELEASE_TAG="v${ANDROID_VERSION_NAME}"
           gh release create "$RELEASE_TAG" \
             "$SIGNED_APK_PATH" \
             --title "EntenCenter ${RELEASE_TAG}" \
-            --notes "Signierte Release-APK (Run #${GITHUB_RUN_NUMBER})." \
+            --notes "Signierte Release-APK (Run #${GITHUB_RUN_NUMBER}). Nummernschema 2" \
+            --latest \
             --target "${GITHUB_SHA}"

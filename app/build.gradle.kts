@@ -16,7 +16,7 @@ android {
     System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()
       ?: ((System.currentTimeMillis() / 1000L - 1700000000L) / 60L).toInt().coerceAtLeast(100)
   val ciVersionName =
-    System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "2.0.0-native-tv"
+    System.getenv("ANDROID_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.1.0"
 
   defaultConfig {
     applicationId = "de.entencenter.app.release"
