@@ -15662,7 +15662,6 @@ export default function App() {
         {/* Design 3: Kompaktes "Frag die Ente"-Dock links unter dem Menü */}
         {isDesign3 &&
           !effectiveDesktopSidebarCollapsed &&
-          !displayInfo.isTv &&
           preferences.duckAssistantEnabled !== false && (
             <div className="px-3 pb-3">
               <form

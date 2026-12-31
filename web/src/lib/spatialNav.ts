@@ -892,6 +892,28 @@ export function findNextSpatialElement(
   const isTv = typeof document !== 'undefined' && document.documentElement.dataset.isTv === 'true';
 
   if (current && scopeRoot.contains(current)) {
+    // Zweitknopf einer Karte ("Details"): Runter von der Karte hin, Hoch zurück
+    const cardArticle = current.closest('article');
+    if (cardArticle) {
+      const primary = cardArticle.querySelector<HTMLElement>('[data-dp-card-primary="true"]');
+      const secondary = cardArticle.querySelector<HTMLElement>('[data-dp-card-secondary="true"]');
+      if (secondary && primary) {
+        if (current === primary && direction === 'down' && !cardArticle.dataset.dpLeaving) {
+          return secondary;
+        }
+        if (current === secondary) {
+          if (direction === 'up') return primary;
+          if (direction === 'down') {
+            primary.closest('article')?.setAttribute('data-dp-leaving', 'true');
+            const next = findNextSpatialElement(primary, direction, scopeRoot);
+            primary.closest('article')?.removeAttribute('data-dp-leaving');
+            return next;
+          }
+          return findNextSpatialElement(primary, direction, scopeRoot);
+        }
+      }
+    }
+
     // 1. O(1) fast path along horizontal poster rows & row opener buttons
     if (direction === 'left' || direction === 'right') {
       const isCardPrimary = current.dataset.dpCardPrimary === 'true';

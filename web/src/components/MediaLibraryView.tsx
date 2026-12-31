@@ -747,6 +747,7 @@ const MediaPosterCard = React.memo<MediaPosterCardProps>(
               >
                 <button
                   type="button"
+                  data-dp-card-secondary="true"
                   data-dp-skip-browse="true"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1056,7 +1057,6 @@ const MediaPosterCard = React.memo<MediaPosterCardProps>(
                         Folge S{String(nextUnwatched.season).padStart(2, '0')}E
                         {String(nextUnwatched.episode).padStart(2, '0')} · {nextUnwatched.title}
                       </p>
-                      {!isTvLayout && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1067,7 +1067,6 @@ const MediaPosterCard = React.memo<MediaPosterCardProps>(
                         >
                           Details
                         </button>
-                      )}
                     </div>
                     {cleanNextSummary && (
                       <p className="text-[11px] text-slate-300 leading-snug line-clamp-2 break-words [overflow-wrap:anywhere]">
@@ -1088,9 +1087,9 @@ const MediaPosterCard = React.memo<MediaPosterCardProps>(
                     Film · {item.watchedMinutes} / {effectiveDur} Min. (noch{' '}
                     {Math.max(1, effectiveDur - item.watchedMinutes)} Min.)
                   </p>
-                  {!isTvLayout && (
                     <button
                       type="button"
+                      data-dp-card-secondary="true"
                       onClick={(e) => {
                         e.stopPropagation();
                         onOpenDetail(item.id);
@@ -1099,7 +1098,6 @@ const MediaPosterCard = React.memo<MediaPosterCardProps>(
                     >
                       Details
                     </button>
-                  )}
                 </div>
                 {item.synopsis && (
                   <p className="text-[11px] text-slate-300 leading-snug line-clamp-2 break-words [overflow-wrap:anywhere]">
@@ -1352,9 +1350,9 @@ const Design3ContinueCard = React.memo<Design3ContinueCardProps>(
                   S{String(nextUnwatched.season).padStart(2, '0')}E
                   {String(nextUnwatched.episode).padStart(2, '0')} · {nextUnwatched.title}
                 </p>
-                {!isTv && (
                   <button
                     type="button"
+                    data-dp-card-secondary="true"
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenDetail(item.id, 'play');
@@ -1363,7 +1361,6 @@ const Design3ContinueCard = React.memo<Design3ContinueCardProps>(
                   >
                     Details
                   </button>
-                )}
               </div>
             ) : item.kind === 'movie' ? (
               <div className="flex items-center justify-between gap-2 min-w-0">
@@ -1375,9 +1372,9 @@ const Design3ContinueCard = React.memo<Design3ContinueCardProps>(
                   Film · {item.watchedMinutes} / {effectiveItemDur} Min. · Noch{' '}
                   {Math.max(1, effectiveItemDur - item.watchedMinutes)} Min.
                 </p>
-                {!isTv && (
                   <button
                     type="button"
+                    data-dp-card-secondary="true"
                     onClick={(e) => {
                       e.stopPropagation();
                       onOpenDetail(item.id, 'play');
@@ -1386,7 +1383,6 @@ const Design3ContinueCard = React.memo<Design3ContinueCardProps>(
                   >
                     Details
                   </button>
-                )}
               </div>
             ) : null}
             {(cleanNextSummary || movieContinueSummary) && (
@@ -1678,6 +1674,7 @@ const HomeMediaRowSection = React.memo<HomeMediaRowSectionProps>(
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
+              data-dp-card-secondary="true"
               data-dp-row-opener="true"
               onClick={() => onOpenCategory(row.key)}
               className="flex items-center gap-3 text-left group min-w-0"
@@ -2902,6 +2899,7 @@ const RecommendationsSpotlightSection = React.memo<RecommendationsSpotlightSecti
                     return (
                       <button
                         type="button"
+                        data-dp-card-secondary="true"
                         onClick={() => onQueueAdd(currentRecommendedEntry.item, targetEpisode)}
                         className="px-3 py-2 rounded-lg bg-[#161B26]/90 hover:bg-slate-800 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
                       >

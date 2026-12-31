@@ -4708,12 +4708,14 @@ const ProfileViewComponent: React.FC<ProfileViewProps> = ({
                 data-dp-structural-grid="true"
                 className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
               >
-                {THEME_OPTIONS.filter(
-                  (t) => t.id !== 'light' && t.id !== 'high-contrast'
-                ).map((themeOpt) => {
+                {THEME_OPTIONS.map((themeOpt) => {
                   const isTvSelected = preferences.tvTheme === themeOpt.id;
                   const designGroupLabel =
-                    themeOpt.group === 'design4'
+                    themeOpt.group === 'daylight'
+                      ? 'Tageslicht'
+                      : themeOpt.group === 'design5'
+                        ? 'Design 5'
+                        : themeOpt.group === 'design4'
                       ? 'Design 4'
                       : themeOpt.group === 'design3'
                         ? 'Design 3'
