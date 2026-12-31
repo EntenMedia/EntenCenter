@@ -1990,7 +1990,8 @@ export function parseFilmstartsHtml(html: string): Array<{
 
       const dateText =
         card.querySelector('.date, .meta-body-info .date')?.textContent || card.textContent || '';
-      const releaseDate = parseGermanDateToIso(dateText) || todayIso;
+      const releaseDate = parseGermanDateToIso(dateText) || '';
+      if (!releaseDate) continue;
 
       const genreText = Array.from(card.querySelectorAll('.meta-body-info span'))
         .map((el) => el.textContent?.trim() || '')
@@ -2066,7 +2067,8 @@ export function parseUncutAtHtml(html: string): Array<{
       seen.add(key);
 
       const containerText = a.closest('tr, li, div')?.textContent || '';
-      const isoDate = parseGermanDateToIso(containerText) || todayIso;
+      const isoDate = parseGermanDateToIso(containerText);
+      if (!isoDate) continue;
       const href = a.getAttribute('href') || '';
       const sourceUrl = href.startsWith('http')
         ? href
@@ -2372,7 +2374,7 @@ export async function fetchLiveFilmstartsBridge(
         releaseDateDE: item.releaseDate,
         region: 'DE',
         channel: 'Kino',
-        providerOrDistributor: item.director ? `Kino (Regie: ${item.director})` : 'Deutscher Kinoverleih',
+        providerOrDistributor: 'Kino',
         genre: item.genre,
         director: item.director,
         cast: item.cast,
@@ -2488,7 +2490,6 @@ export async function fetchLiveFilmstartsBridge(
           providerOrDistributor:
             q.channel === 'Streaming' ? `Digital / Streaming (${q.region})` : `Kino (${q.region})`,
           genre: genreText,
-          fsk: m.adult ? 18 : 12,
           cast: [],
           synopsis,
           coverUrl: posterUrl,
@@ -2535,27 +2536,6 @@ export async function fetchLiveFilmstartsBridge(
         if (newReal && (!existingReal || summary.length > existing.synopsis.length)) {
           existing.synopsis = summary;
         }
-      } else {
-        byKey.set(k, {
-          id: `film-stream-${k.replace(/\s+/g, '-').slice(0, 32)}`,
-          title,
-          releaseDate: rawDate,
-          ...(region === 'DE' ? { releaseDateDE: rawDate } : { releaseDateAT: rawDate }),
-          region,
-          channel: 'Streaming',
-          providerOrDistributor: 'Apple TV / Digital-Premiere',
-          genre,
-          director: entry['im:artist']?.label?.trim(),
-          cast: [],
-          synopsis: summary,
-          coverUrl: bestImg,
-          posterUrl: bestImg,
-          sourceUrl: entry.id?.label,
-          sourceLabel: label,
-          isReleasedNow: rawDate <= todayIso,
-          nasMatch: { availableOnNas: false, statusLabel: 'Prüfe…' },
-          favorite: { isFavorite: false, source: 'none', reason: '' },
-        });
       }
     }
   };
@@ -2595,6 +2575,8 @@ export async function fetchLiveFilmstartsBridge(
       })
     );
   }
+
+  await enrichFilmStartsFromTmdb(Array.from(byKey.values()), todayIso);
 
   const list = Array.from(byKey.values())
     .filter((item) => isWithinFilmStartsDisplayWindow(item.releaseDate))
@@ -3045,6 +3027,105 @@ export function readCachedSeriesCalendarBridge(
   };
 }
 
+async function runInBatches<T>(items: T[], size: number, fn: (item: T) => Promise<void>) {
+  for (let i = 0; i < items.length; i += size) {
+    await Promise.allSettled(items.slice(i, i + size).map(fn));
+  }
+}
+
+/** Nächste Termine zuerst, danach die jüngst erschienenen. */
+function byRelevance<T extends { releaseDate: string }>(todayIso: string) {
+  return (a: T, b: T) => {
+    const au = a.releaseDate >= todayIso;
+    const bu = b.releaseDate >= todayIso;
+    if (au !== bu) return au ? -1 : 1;
+    return au ? a.releaseDate.localeCompare(b.releaseDate) : b.releaseDate.localeCompare(a.releaseDate);
+  };
+}
+
+interface TmdbFilmDetails {
+  overview?: string;
+  runtime?: number;
+  credits?: { cast?: Array<{ name?: string }>; crew?: Array<{ name?: string; job?: string }> };
+  release_dates?: {
+    results?: Array<{
+      iso_3166_1?: string;
+      release_dates?: Array<{ release_date?: string; type?: number; certification?: string }>;
+    }>;
+  };
+}
+
+/** Deutsches Startdatum, FSK, Regie, Besetzung, Laufzeit und Handlung. */
+async function enrichFilmStartsFromTmdb(items: FilmStartRelease[], todayIso: string) {
+  const targets = items
+    .filter((it) => it.tmdbId)
+    .sort(byRelevance<FilmStartRelease>(todayIso))
+    .slice(0, 48);
+  await runInBatches(targets, 8, async (item) => {
+    const d = await fetchDirectTmdbJson<TmdbFilmDetails>(
+      `/movie/${item.tmdbId}`,
+      { language: 'de-DE', append_to_response: 'credits,release_dates' },
+      6000
+    );
+    if (!d) return;
+    const de = d.release_dates?.results?.find((r) => r.iso_3166_1 === 'DE')?.release_dates ?? [];
+    const wanted = item.channel === 'Streaming' ? [4] : [3, 2];
+    const date = wanted
+      .map((type) => de.find((r) => r.type === type)?.release_date?.slice(0, 10))
+      .find(Boolean);
+    if (date) {
+      item.releaseDate = date;
+      item.releaseDateDE = date;
+      item.isReleasedNow = date <= todayIso;
+    }
+    const fsk = de.map((r) => r.certification?.trim()).find((c) => c && /^(0|6|12|16|18)$/.test(c));
+    if (fsk) item.fsk = Number(fsk) as FilmStartRelease['fsk'];
+    const director = d.credits?.crew?.find((c) => c.job === 'Director')?.name;
+    if (director) item.director = director;
+    const cast = (d.credits?.cast ?? []).map((c) => c.name ?? '').filter(Boolean).slice(0, 8);
+    if (cast.length > 0) item.cast = cast;
+    if (d.runtime && !item.genre.includes('Min.')) item.genre = `${item.genre} · ${d.runtime} Min.`;
+    if (d.overview?.trim()) item.synopsis = d.overview.trim();
+  });
+}
+
+/** Deutsche Handlung, Folgentitel und Besetzung; nur bei eindeutig gleichem Serientitel. */
+async function enrichSeriesFromTmdb(items: CalendarRelease[], todayIso: string) {
+  const byTitle = new Map<string, CalendarRelease[]>();
+  for (const it of [...items].sort(byRelevance<CalendarRelease>(todayIso))) {
+    const key = normalizeTitleKey(it.seriesTitle);
+    byTitle.set(key, [...(byTitle.get(key) ?? []), it]);
+  }
+  await runInBatches(Array.from(byTitle.entries()).slice(0, 36), 6, async ([key, episodes]) => {
+    const found = await fetchDirectTmdbJson<{
+      results?: Array<{ id: number; name?: string; original_name?: string }>;
+    }>('/search/tv', { language: 'de-DE', query: episodes[0].seriesTitle }, 6000);
+    const match = found?.results?.find(
+      (r) => normalizeTitleKey(r.name ?? '') === key || normalizeTitleKey(r.original_name ?? '') === key
+    );
+    if (!match) return;
+    const show = await fetchDirectTmdbJson<{
+      overview?: string;
+      credits?: { cast?: Array<{ name?: string }> };
+    }>(`/tv/${match.id}`, { language: 'de-DE', append_to_response: 'credits' }, 6000);
+    const season = await fetchDirectTmdbJson<{
+      episodes?: Array<{ episode_number?: number; name?: string; overview?: string }>;
+    }>(`/tv/${match.id}/season/${episodes[0].seasonNumber}`, { language: 'de-DE' }, 6000);
+    const cast = (show?.credits?.cast ?? []).map((c) => c.name ?? '').filter(Boolean).slice(0, 8);
+    for (const it of episodes) {
+      const ep =
+        it.seasonNumber === episodes[0].seasonNumber
+          ? season?.episodes?.find((e) => e.episode_number === it.episodeNumber)
+          : undefined;
+      const text = ep?.overview?.trim() || show?.overview?.trim();
+      if (text) it.synopsis = text;
+      // TMDB liefert ohne deutschen Titel nur "Episode N"
+      if (ep?.name && !/^(Episode|Folge) \d+$/i.test(ep.name)) it.episodeTitle = ep.name;
+      if (cast.length > 0) it.cast = cast;
+    }
+  });
+}
+
 export async function fetchLiveSeriesCalendarBridge(
   libraryItems: NasMediaItem[],
   modeOrSettings: CalendarNotificationSettings | CalendarNotificationMode = DEFAULT_CALENDAR_SCOPES
@@ -3097,7 +3178,8 @@ export async function fetchLiveSeriesCalendarBridge(
     const title = show?.name?.trim();
     if (!title) continue;
     const seasonNumber = Math.max(1, Number(ep.season ?? 1));
-    const episodeNumber = Math.max(1, Number(ep.number ?? 1));
+    if (!ep.number) continue; // Specials ohne Folgennummer nicht als Folge 1 ausgeben
+    const episodeNumber = Math.max(1, Number(ep.number));
     const releaseDate = (ep.airdate || todayIso).slice(0, 10);
     if (!isWithinReleaseDisplayWindow(releaseDate)) continue;
     const id = `tvmaze-${show?.id ?? normalizeTitleKey(title)}-s${seasonNumber}e${episodeNumber}`;
@@ -3128,7 +3210,6 @@ export async function fetchLiveSeriesCalendarBridge(
       cast: [],
       isSeasonPremiere: episodeNumber === 1,
       isAvailableNow: releaseDate <= todayIso,
-      fsk: 12,
       seriesStatus: mapTvMazeStatus(show?.status),
       seriesStatusDetail: show?.status || undefined,
       nasMatch: {
@@ -3172,10 +3253,8 @@ export async function fetchLiveSeriesCalendarBridge(
           : prevEp?.airdate && isWithinReleaseDisplayWindow(prevEp.airdate)
             ? prevEp
             : null;
-      const candidateReleaseDate = (
-        chosenEp?.airdate ||
-        (hit.premiered && isWithinReleaseDisplayWindow(hit.premiered) ? hit.premiered : '')
-      ).slice(0, 10);
+      if (!chosenEp?.number) return;
+      const candidateReleaseDate = (chosenEp.airdate || '').slice(0, 10);
       if (!isWithinReleaseDisplayWindow(candidateReleaseDate)) return;
 
       const seasonNumber = Math.max(1, Number(chosenEp?.season ?? 1));
@@ -3208,16 +3287,15 @@ export async function fetchLiveSeriesCalendarBridge(
         cast: [],
         isSeasonPremiere: episodeNumber === 1,
         isAvailableNow: candidateReleaseDate <= todayIso,
-        fsk: 12,
         seriesStatus: mapTvMazeStatus(hit.status),
         nasMatch: {
           matched: true,
           availableOnNas: true,
           seriesOnNas: true,
-          seasonOnNas: true,
+          seasonOnNas: false,
           episodeOnNas: false,
-          availableSeasonsOnNas: [1],
-          seasonEpisodesOnNasCount: 1,
+          availableSeasonsOnNas: [],
+          seasonEpisodesOnNasCount: 0,
           episodesWatchedOnNas: 0,
           statusLabel: 'Auf dem NAS vorhanden',
         },
@@ -3225,6 +3303,8 @@ export async function fetchLiveSeriesCalendarBridge(
       });
     })
   );
+
+  await enrichSeriesFromTmdb(Array.from(byKey.values()), todayIso);
 
   const rawList = Array.from(byKey.values())
     .filter((item) => isWithinReleaseDisplayWindow(item.releaseDate))
