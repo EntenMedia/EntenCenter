@@ -53,6 +53,23 @@ export interface EqualizerPresetDefinition {
 export const EQUALIZER_MIN_GAIN_DB = -12;
 export const EQUALIZER_MAX_GAIN_DB = 12;
 
+export const AUDIO_DELAY_MIN_MS = 0;
+export const AUDIO_DELAY_MAX_MS = 2000;
+export const AUDIO_DELAY_STEP_MS = 50;
+
+export function clampAudioDelayMs(raw: unknown): number {
+  const numeric = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(numeric)) return 0;
+  const clamped = Math.max(AUDIO_DELAY_MIN_MS, Math.min(AUDIO_DELAY_MAX_MS, numeric));
+  return Math.round(clamped / AUDIO_DELAY_STEP_MS) * AUDIO_DELAY_STEP_MS;
+}
+
+export function formatAudioDelayMs(delayMs: number): string {
+  const safe = clampAudioDelayMs(delayMs);
+  if (safe === 0) return '0 ms';
+  return `+${safe} ms`;
+}
+
 export const EQUALIZER_BANDS: EqualizerBandDefinition[] = [
   { index: 0, frequencyHz: 60, label: '60 Hz', shortLabel: '60', filterType: 'lowshelf', q: 0.8 },
   { index: 1, frequencyHz: 150, label: '150 Hz', shortLabel: '150', filterType: 'peaking', q: 1.05 },
@@ -316,12 +333,14 @@ export interface MediaAudioGraph {
   voiceFilter: BiquadFilterNode;
   compressor: DynamicsCompressorNode;
   makeupGain: GainNode;
+  delayNode: DelayNode;
   analyser: AnalyserNode;
   dataArray: Uint8Array<ArrayBuffer>;
   floatTimeArray: Float32Array<ArrayBuffer>;
   activeGains: number[];
   activeNightMode: PlayerNightMode;
   activeReplayGainDb: number;
+  activeAudioDelayMs: number;
   replayGainSource: ReplayGainSourceKind;
   measuredRmsDbfs: number | null;
   lastSampleKey: string | null;
@@ -340,12 +359,14 @@ const pendingGraphCreationRegistry = new WeakMap<HTMLMediaElement, Promise<Media
 const desiredGainsRegistry = new WeakMap<HTMLMediaElement, number[]>();
 const desiredNightModeRegistry = new WeakMap<HTMLMediaElement, PlayerNightMode>();
 const desiredReplayGainRegistry = new WeakMap<HTMLMediaElement, ReplayGainConfig>();
+const desiredAudioDelayMsRegistry = new WeakMap<HTMLMediaElement, number>();
 const replayGainCacheMemory = new Map<string, number>();
 let replayGainCacheHydrated = false;
 let sharedAudioContext: AudioContext | null = null;
 let lastGlobalDesiredGains: number[] = [...EQUALIZER_FLAT_BANDS];
 let lastGlobalDesiredNightMode: PlayerNightMode = 'off';
 let lastGlobalDesiredReplayGain: ReplayGainConfig = { enabled: true };
+let lastGlobalDesiredAudioDelayMs = 0;
 
 function hydrateReplayGainCache(): void {
   if (replayGainCacheHydrated || typeof window === 'undefined') return;
@@ -454,6 +475,29 @@ export function setDesiredReplayGainForElement(
   if (el) {
     desiredReplayGainRegistry.set(el, normalized);
   }
+}
+
+export function setDesiredAudioDelayMsForElement(
+  el: HTMLMediaElement | null | undefined,
+  delayMs: number
+): void {
+  const normalized = clampAudioDelayMs(delayMs);
+  lastGlobalDesiredAudioDelayMs = normalized;
+  if (el) {
+    desiredAudioDelayMsRegistry.set(el, normalized);
+  }
+}
+
+function applyAudioDelayToGraphNodes(graph: MediaAudioGraph, delayMs: number): void {
+  const normalized = clampAudioDelayMs(delayMs);
+  const seconds = normalized / 1000;
+  const now = graph.ctx.currentTime;
+  try {
+    graph.delayNode.delayTime.setTargetAtTime(seconds, now, 0.03);
+  } catch {
+    graph.delayNode.delayTime.value = seconds;
+  }
+  graph.activeAudioDelayMs = normalized;
 }
 
 function applyGainsToGraphNodes(graph: MediaAudioGraph, gainsDb: number[]): void {
@@ -717,9 +761,11 @@ export async function ensureMediaAudioGraph(
     const desired = desiredGainsRegistry.get(el) ?? lastGlobalDesiredGains;
     const desiredNight = desiredNightModeRegistry.get(el) ?? lastGlobalDesiredNightMode;
     const desiredRg = desiredReplayGainRegistry.get(el) ?? lastGlobalDesiredReplayGain;
+    const desiredDelay = desiredAudioDelayMsRegistry.get(el) ?? lastGlobalDesiredAudioDelayMs;
     applyGainsToGraphNodes(existing, desired);
     applyNightModeToGraphNodes(existing, desiredNight);
     applyReplayGainToGraphNodes(existing, el, desiredRg);
+    applyAudioDelayToGraphNodes(existing, desiredDelay);
     return existing.ctx.state === 'running' ? existing : null;
   }
 
@@ -754,6 +800,7 @@ export async function ensureMediaAudioGraph(
     const initialGains = desiredGainsRegistry.get(el) ?? lastGlobalDesiredGains;
     const initialNight = desiredNightModeRegistry.get(el) ?? lastGlobalDesiredNightMode;
     const initialRg = desiredReplayGainRegistry.get(el) ?? lastGlobalDesiredReplayGain;
+    const initialDelay = desiredAudioDelayMsRegistry.get(el) ?? lastGlobalDesiredAudioDelayMs;
 
     const filters: BiquadFilterNode[] = EQUALIZER_BANDS.map((band, idx) => {
       const biquad = ctx.createBiquadFilter();
@@ -776,6 +823,8 @@ export async function ensureMediaAudioGraph(
 
     const compressor = ctx.createDynamicsCompressor();
     const makeupGain = ctx.createGain();
+    const delayNode = ctx.createDelay(AUDIO_DELAY_MAX_MS / 1000);
+    delayNode.delayTime.value = clampAudioDelayMs(initialDelay) / 1000;
 
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 128;
@@ -794,7 +843,8 @@ export async function ensureMediaAudioGraph(
     nightBassTrimFilter.connect(voiceFilter);
     voiceFilter.connect(compressor);
     compressor.connect(makeupGain);
-    makeupGain.connect(analyser);
+    makeupGain.connect(delayNode);
+    delayNode.connect(analyser);
     analyser.connect(ctx.destination);
 
     const dataArray = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
@@ -808,12 +858,14 @@ export async function ensureMediaAudioGraph(
       voiceFilter,
       compressor,
       makeupGain,
+      delayNode,
       analyser,
       dataArray,
       floatTimeArray,
       activeGains: [...initialGains],
       activeNightMode: initialNight,
       activeReplayGainDb: 0,
+      activeAudioDelayMs: clampAudioDelayMs(initialDelay),
       replayGainSource: 'off',
       measuredRmsDbfs: null,
       lastSampleKey: null,
@@ -823,6 +875,7 @@ export async function ensureMediaAudioGraph(
     };
     applyNightModeToGraphNodes(graph, initialNight);
     applyReplayGainToGraphNodes(graph, el, initialRg);
+    applyAudioDelayToGraphNodes(graph, initialDelay);
     mediaAudioGraphRegistry.set(el, graph);
     return graph;
   } catch {
@@ -853,10 +906,12 @@ export async function applyMediaEqualizer(
   const existing = mediaAudioGraphRegistry.get(el);
   const desiredNight = desiredNightModeRegistry.get(el) ?? lastGlobalDesiredNightMode;
   const desiredRg = desiredReplayGainRegistry.get(el) ?? lastGlobalDesiredReplayGain;
+  const desiredDelay = desiredAudioDelayMsRegistry.get(el) ?? lastGlobalDesiredAudioDelayMs;
   const hasNonZeroGain =
     normalized.some((gain) => Math.abs(gain) > 0.01) ||
     desiredNight !== 'off' ||
-    desiredRg.enabled;
+    desiredRg.enabled ||
+    desiredDelay > 0;
 
   if (!existing) {
     if (!hasNonZeroGain) {
@@ -890,10 +945,12 @@ export async function applyMediaNightMode(
   const existing = mediaAudioGraphRegistry.get(el);
   const desiredGains = desiredGainsRegistry.get(el) ?? lastGlobalDesiredGains;
   const desiredRg = desiredReplayGainRegistry.get(el) ?? lastGlobalDesiredReplayGain;
+  const desiredDelay = desiredAudioDelayMsRegistry.get(el) ?? lastGlobalDesiredAudioDelayMs;
   const needsGraph =
     normalized !== 'off' ||
     desiredGains.some((gain) => Math.abs(gain) > 0.01) ||
-    desiredRg.enabled;
+    desiredRg.enabled ||
+    desiredDelay > 0;
 
   if (!existing) {
     if (!needsGraph) return true;
@@ -922,10 +979,12 @@ export async function applyMediaReplayGain(
   const existing = mediaAudioGraphRegistry.get(el);
   const desiredGains = desiredGainsRegistry.get(el) ?? lastGlobalDesiredGains;
   const desiredNight = desiredNightModeRegistry.get(el) ?? lastGlobalDesiredNightMode;
+  const desiredDelay = desiredAudioDelayMsRegistry.get(el) ?? lastGlobalDesiredAudioDelayMs;
   const needsGraph =
     Boolean(config.enabled) ||
     desiredNight !== 'off' ||
-    desiredGains.some((gain) => Math.abs(gain) > 0.01);
+    desiredGains.some((gain) => Math.abs(gain) > 0.01) ||
+    desiredDelay > 0;
 
   if (!existing) {
     if (!needsGraph) return true;
@@ -939,6 +998,41 @@ export async function applyMediaReplayGain(
     await existing.ctx.resume().catch(() => null);
   }
   applyReplayGainToGraphNodes(existing, el, desiredReplayGainRegistry.get(el) ?? config);
+  return existing.ctx.state === 'running';
+}
+
+export async function applyMediaAudioDelay(
+  el: HTMLMediaElement | null | undefined,
+  mediaUrl: string | undefined,
+  delayMs: number,
+  options?: { allowResume?: boolean; nasBaseUrl?: string }
+): Promise<boolean> {
+  const normalized = clampAudioDelayMs(delayMs);
+  setDesiredAudioDelayMsForElement(el, normalized);
+  if (!el) return false;
+
+  const existing = mediaAudioGraphRegistry.get(el);
+  const desiredGains = desiredGainsRegistry.get(el) ?? lastGlobalDesiredGains;
+  const desiredNight = desiredNightModeRegistry.get(el) ?? lastGlobalDesiredNightMode;
+  const desiredRg = desiredReplayGainRegistry.get(el) ?? lastGlobalDesiredReplayGain;
+  const needsGraph =
+    normalized > 0 ||
+    desiredNight !== 'off' ||
+    desiredGains.some((gain) => Math.abs(gain) > 0.01) ||
+    desiredRg.enabled;
+
+  if (!existing) {
+    if (!needsGraph) return true;
+    const created = await ensureMediaAudioGraph(el, mediaUrl, options);
+    if (!created) return false;
+    applyAudioDelayToGraphNodes(created, normalized);
+    return true;
+  }
+
+  if (options?.allowResume && existing.ctx.state === 'suspended') {
+    await existing.ctx.resume().catch(() => null);
+  }
+  applyAudioDelayToGraphNodes(existing, normalized);
   return existing.ctx.state === 'running';
 }
 

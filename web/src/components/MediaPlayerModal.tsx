@@ -154,6 +154,9 @@ import { LiveClockBadge } from './LiveClockBadge';
 import { EntenPlayerSettingsPanel } from './EntenPlayerSettingsPanel';
 import { AudioNowPlayingVisualizer } from './AudioNowPlayingVisualizer';
 import {
+  AUDIO_DELAY_MAX_MS,
+  AUDIO_DELAY_MIN_MS,
+  AUDIO_DELAY_STEP_MS,
   EQUALIZER_BANDS,
   EQUALIZER_FLAT_BANDS,
   EQUALIZER_MAX_GAIN_DB,
@@ -161,10 +164,13 @@ import {
   EQUALIZER_PRESETS,
   NIGHT_MODE_PRESETS,
   type ReplayGainStatusSnapshot,
+  applyMediaAudioDelay,
   applyMediaEqualizer,
   applyMediaNightMode,
   applyMediaReplayGain,
+  clampAudioDelayMs,
   classifyMediaAudioFilterSupport,
+  formatAudioDelayMs,
   formatEqualizerDb,
   getEqualizerPresetMeta,
   getReplayGainStatusForElement,
@@ -174,6 +180,7 @@ import {
   probeExternalStreamCorsSupport,
   releaseMediaAudioGraph,
   resolveEqualizerGains,
+  setDesiredAudioDelayMsForElement,
   setDesiredEqualizerGainsForElement,
   setDesiredNightModeForElement,
   setDesiredReplayGainForElement,
@@ -1028,6 +1035,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
 
   // Subtitle Offset + External Subtitle search/upload
   const [subtitleOffsetSec, setSubtitleOffsetSec] = useState<number>(0);
+  const [audioDelayMs, setAudioDelayMs] = useState<number>(0);
   const [externalSubtitleCues, setExternalSubtitleCues] = useState<ExternalSubtitleCue[]>([]);
   const [externalSubtitleLabel, setExternalSubtitleLabel] = useState<string | null>(null);
   const [subtitleSearchQuery, setSubtitleSearchQuery] = useState<string>(() => item.title || '');
@@ -2036,6 +2044,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
     setSkipIntroDismissed(false);
     setNextEpisodeDismissed(false);
     setSubtitleOffsetSec(0);
+    setAudioDelayMs(0);
     setExternalSubtitleCues([]);
     setExternalSubtitleLabel(null);
     setSubtitleSearchQuery(item.title || '');
@@ -5822,6 +5831,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
     (equalizerPreset !== 'off' &&
       effectiveEqualizerGains.some((gain) => Math.abs(gain) > 0.01)) ||
     nightMode !== 'off' ||
+    audioDelayMs > 0 ||
     (replayGainEnabled && (item.kind === 'music' || isAudioByExtOrMime || isUploadedVideo));
 
   const subtitleSize: PlayerSubtitleSize =
@@ -5945,7 +5955,8 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       allowResume = false,
       overrideGains?: number[],
       overrideNightMode?: PlayerNightMode,
-      overrideReplayGainEnabled?: boolean
+      overrideReplayGainEnabled?: boolean,
+      overrideAudioDelayMs?: number
     ) => {
       if (item.kind === 'image' || item.kind === 'other' || nativeVideoActive) return;
       const targetEl = isUploadedVideo
@@ -5956,6 +5967,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       const gainsToApply = overrideGains ?? effectiveEqualizerGains;
       const nightToApply = overrideNightMode ?? nightMode;
       const rgEnabledToApply = overrideReplayGainEnabled ?? replayGainEnabled;
+      const delayToApply = clampAudioDelayMs(overrideAudioDelayMs ?? audioDelayMs);
       const rgConfig = {
         enabled: rgEnabledToApply,
         mediaKey: item.id || item.nasPath || activeMediaUrl,
@@ -5964,6 +5976,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       setDesiredEqualizerGainsForElement(targetEl, gainsToApply);
       setDesiredNightModeForElement(targetEl, nightToApply);
       setDesiredReplayGainForElement(targetEl, rgConfig);
+      setDesiredAudioDelayMsForElement(targetEl, delayToApply);
       if (targetEl) {
         void (async () => {
           await applyMediaEqualizer(targetEl, activeMediaUrl, gainsToApply, {
@@ -5975,6 +5988,10 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
             nasBaseUrl: activeNasBaseUrl,
           });
           await applyMediaReplayGain(targetEl, activeMediaUrl, rgConfig, {
+            allowResume,
+            nasBaseUrl: activeNasBaseUrl,
+          });
+          await applyMediaAudioDelay(targetEl, activeMediaUrl, delayToApply, {
             allowResume,
             nasBaseUrl: activeNasBaseUrl,
           });
@@ -6006,6 +6023,7 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       activeMediaUrl,
       activeNasBaseUrl,
       activeTrackReplayGainDb,
+      audioDelayMs,
       effectiveEqualizerGains,
       isUploadedAudio,
       isUploadedVideo,
@@ -6016,6 +6034,15 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
       nightMode,
       replayGainEnabled,
     ]
+  );
+
+  const handleChangeAudioDelayMs = useCallback(
+    (nextMs: number) => {
+      const clamped = clampAudioDelayMs(nextMs);
+      setAudioDelayMs(clamped);
+      syncEqualizerToActiveElement(true, undefined, undefined, undefined, clamped);
+    },
+    [syncEqualizerToActiveElement]
   );
 
   useEffect(() => {
@@ -6712,7 +6739,11 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
                 activeSheet === 'equalizer' ? 'text-slate-950' : 'text-amber-400'
               }`}
             />
-            {!iconsOnly && <span>Equalizer</span>}
+            {!iconsOnly && (
+              <span>
+                {audioDelayMs > 0 ? `EQ · +${audioDelayMs} ms` : 'Equalizer'}
+              </span>
+            )}
           </button>
         );
 
@@ -9845,6 +9876,99 @@ export const MediaPlayerModal: React.FC<MediaPlayerModalProps> = ({
                     >
                       {replayGainEnabled ? 'Aktiv' : 'Aus'}
                     </button>
+                  </div>
+
+                  {/* Tonversatz (Audio-Sync via Web Audio DelayNode) */}
+                  <div className="p-3 rounded-xl bg-[#121722] border border-slate-800/90 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-semibold text-white">
+                          Tonversatz (Audio-Sync)
+                        </p>
+                        <p className="text-[11px] text-slate-400">
+                          Verzögert den Ton gegenüber dem Bild ({AUDIO_DELAY_MIN_MS} bis +{AUDIO_DELAY_MAX_MS} ms, {AUDIO_DELAY_STEP_MS}-ms-Schritte).
+                        </p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums border ${
+                          audioDelayMs > 0
+                            ? 'bg-amber-400/15 border-amber-400/50 text-amber-300'
+                            : 'bg-[#0B0E14] border-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {formatAudioDelayMs(audioDelayMs)}
+                      </span>
+                    </div>
+
+                    {nativeVideoActive ? (
+                      <p className="text-[11px] text-amber-200/90 bg-amber-950/30 border border-amber-500/30 rounded-lg px-2.5 py-2">
+                        Hinweis: Im nativen Android-Video-Overlay wird der Web-Audio-Tonversatz nicht angewendet. Bitte dort direkt über den Web-Player oder TV/Receiver anpassen.
+                      </p>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleChangeAudioDelayMs(audioDelayMs - 250)}
+                            disabled={audioDelayMs <= AUDIO_DELAY_MIN_MS}
+                            className={`${btnMinTouch} ${focusRingClass} px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-xs font-mono text-slate-200 disabled:opacity-40`}
+                          >
+                            -250 ms
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleChangeAudioDelayMs(audioDelayMs - AUDIO_DELAY_STEP_MS)}
+                            disabled={audioDelayMs <= AUDIO_DELAY_MIN_MS}
+                            className={`${btnMinTouch} ${focusRingClass} px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-xs font-mono text-slate-200 disabled:opacity-40`}
+                          >
+                            -50 ms
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleChangeAudioDelayMs(audioDelayMs + AUDIO_DELAY_STEP_MS)}
+                            disabled={audioDelayMs >= AUDIO_DELAY_MAX_MS}
+                            className={`${btnMinTouch} ${focusRingClass} px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-xs font-mono text-slate-200 disabled:opacity-40`}
+                          >
+                            +50 ms
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleChangeAudioDelayMs(audioDelayMs + 250)}
+                            disabled={audioDelayMs >= AUDIO_DELAY_MAX_MS}
+                            className={`${btnMinTouch} ${focusRingClass} px-2.5 py-1.5 rounded-lg bg-[#0B0E14] hover:bg-slate-800 border border-slate-700 text-xs font-mono text-slate-200 disabled:opacity-40`}
+                          >
+                            +250 ms
+                          </button>
+                          {audioDelayMs > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleChangeAudioDelayMs(0)}
+                              className={`${btnMinTouch} ${focusRingClass} px-2.5 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-xs font-medium text-amber-200 flex items-center gap-1`}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <label className="flex items-center gap-3 pt-0.5">
+                          <span className="sr-only">Tonversatz in Millisekunden</span>
+                          <input
+                            type="range"
+                            min={AUDIO_DELAY_MIN_MS}
+                            max={AUDIO_DELAY_MAX_MS}
+                            step={AUDIO_DELAY_STEP_MS}
+                            value={audioDelayMs}
+                            onChange={(e) => handleChangeAudioDelayMs(Number(e.target.value))}
+                            className="w-full accent-amber-400 cursor-pointer"
+                          />
+                        </label>
+
+                        <p className="text-[10px] text-slate-400 leading-relaxed">
+                          Hinweis: Web Audio kann den Ton nur verzögern (0 bis +2000 ms). Ein negativer Tonversatz (z. B. Bluetooth-Kopfhörer-Latenz) lässt sich innerhalb eines einzelnen HTML-Video-Streams technisch nicht vorpuffern — bitte dafür TV/AV-Receiver oder den Untertitel-Versatz nutzen.
+                        </p>
+                      </>
+                    )}
                   </div>
 
                   {/* Aktives Profil & Reset */}
